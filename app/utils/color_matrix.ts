@@ -419,6 +419,30 @@ const Matrices = {
     // achromatopsia: { fn: (): Matrix => staticFilters.achromatopsia },
 
     // achromatomaly: { fn: (): Matrix => staticFilters.achromatomaly }
+    ,
+    doc_color: {
+        label: '文件增豔',
+        fn: (): Matrix => {
+            const scale = 1.31;
+            const translate = -0.125 * bias;
+            return [scale, 0, 0, 0, translate, 0, scale, 0, 0, translate, 0, 0, scale, 0, translate, 0, 0, 0, 1, 0];
+        }
+    },
+    doc_bw: {
+        label: '銳利黑白',
+        fn: (value = 1): Matrix => {
+            const r = 0.2126 * 3.2 * value;
+            const g = 0.7152 * 3.2 * value;
+            const b = 0.0722 * 3.2 * value;
+            return [r, g, b, -1.25, 0, r, g, b, -1.25, 0, r, g, b, -1.25, 0, 0, 0, 0, 1, 0];
+        },
+        defaultValue: 1,
+        range: [0.5, 1.5]
+    },
+    cool_clean: {
+        label: '去黃紙',
+        fn: (): Matrix => [1.02, 0, 0, 0, 0, 0, 1.05, 0, 0, 0, 0, 0, 1.16, 0, 0, 0, 0, 0, 1, 0]
+    }
 } as const;
 export type MatricesTypes = keyof typeof Matrices;
 export default Matrices;
