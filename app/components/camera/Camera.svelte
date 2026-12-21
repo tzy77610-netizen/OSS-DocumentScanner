@@ -379,18 +379,27 @@ function setQuickZoom(target: number) {
         const newDocument = !theDocument;
         try {
             DEV_LOG && console.log('saveCurrentDocument', newDocument, !!theDocument);
-            if (!theDocument) {
-                theDocument = document = await OCRDocument.createDocument(pagesToAdd, folder);
-                DEV_LOG && console.log('saveCurrentDocument document created', newDocument, !!theDocument);
-                if (startOnCam) {
-                    await goToDocumentAfterScan(theDocument);
-                } else {
-                    // we should already be in edit so closing should go back there
-                }
-            } else {
-                await theDocument.addPages(pagesToAdd);
-                await theDocument.save({}, false);
-            }
+            const addedCount = Math.max(1, pagesToAdd.length);
+         if (!theDocument) {
+             theDocument = document = await OCRDocument.createDocument(pagesToAdd, folder);
+             DEV_LOG && console.log('saveCurrentDocument document created', newDocument, !!theDocument);
+             if (autoSaveGallery && theDocument?.pages?.length) {
+                 const newlyAdded = theDocument.pages.slice(-addedCount).map((p) => ({ page: p, document: theDocument }));
+                 await showImagePopoverMenu(newlyAdded, null, { action: 'save_gallery' }).catch(showError);
+             }
+             if (startOnCam) {
+                 await goToDocumentAfterScan(theDocument);
+             } else {
+                 // we should already be in edit so closing should go back there
+             }
+         } else {
+             await theDocument.addPages(pagesToAdd);
+             await theDocument.save({}, false);
+             if (autoSaveGallery && theDocument?.pages?.length) {
+                 const newlyAdded = theDocument.pages.slice(-addedCount).map((p) => ({ page: p, document: theDocument }));
+                 await showImagePopoverMenu(newlyAdded, null, { action: 'save_gallery' }).catch(showError);
+             }
+         }
             DEV_LOG && console.log('saveCurrentDocument done ', startOnCam, newDocument, !!theDocument);
             if (theDocument) {
                 if (!startOnCam) {
