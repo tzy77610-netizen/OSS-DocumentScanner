@@ -40,7 +40,7 @@
     import { toSurfaceRotation } from '~/utils/cameraOrientation';
     import { counterRotate } from '~/utils/svelte/actions';
     import { recycleImages } from '~/utils/images';
-    import { confirmGoBack, goToDocumentAfterScan, hideLoading, onBackButton, processCameraImage, requestCameraPermission, showLoading, showSettings } from '~/utils/ui';
+    import { confirmGoBack, goToDocumentAfterScan, hideLoading, onBackButton, processCameraImage, requestCameraPermission, showImagePopoverMenu, showLoading, showSettings } from '~/utils/ui';
     import { checkAvailableStorage } from '~/utils/utils';
     import { colors, orientationDegrees, shouldListenForSensorOrientation, startOnCam, windowInset } from '~/variables';
 </script>
