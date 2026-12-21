@@ -589,6 +589,16 @@
         return [{ spacer: true }, ...tools.flatMap((group) => [...group.map(({ id, ...item }) => item), { spacer: true }])];
     }
     // the current page only: no PDF
+    async function quickSaveToGallery() {
+    try {
+        if (!currentItem) {
+            return;
+        }
+        await showImagePopoverMenu([{ page: currentItem, document }], null, { action: 'save_gallery' });
+    } catch (error) {
+        showError(error);
+    }
+}
     $: exportMenu = getExportMenu({ document, pages: [{ page: currentItem, document }], pdf: false });
     const moreMenu = getMoreMenu();
     // the toolbar leaves its place to the sheet
@@ -608,6 +618,7 @@
                 <appBarItem icon={tool.icon} ios.position="right" menu={tool.menu} prominent={tool.id === 'adjust' && adjusting} text={tool.text} on:tap={tool.onTap} />
             {/each}
         {/if}
+        <appBarItem icon={appIcon('save_gallery')} ios.position="right" text={lc('save_gallery')} on:tap={quickSaveToGallery} />
         <appBarItem icon={appIcon('export')} ios.position="right" menu={exportMenu} text={lc('export')} />
         <appBarItem icon={appIcon('more')} ios.position="right" menu={moreMenu} />
     </appBar>
