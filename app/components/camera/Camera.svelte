@@ -798,6 +798,27 @@ function setQuickZoom(target: number) {
             </stacklayout>
         </gridlayout>
 
+        <stacklayout
+         horizontalAlignment="center"
+         marginBottom={50}
+         orientation="horizontal"
+         row={1}
+         verticalAlignment="bottom"
+         visibility={maxZoom > 1.5 ? 'visible' : 'collapsed'}>
+         {#each [1, 2, 3].filter((z) => z >= minZoom && z <= maxZoom) as z}
+             <label
+                 backgroundColor={Math.abs(floatZoom - z) < 0.25 ? colorPrimary : '#88000000'}
+                 borderRadius={14}
+                 color="white"
+                 fontSize={12}
+                 fontWeight="bold"
+                 margin="0 4"
+                 padding="4 10"
+                 text={`${z}x`}
+                 on:tap={() => setQuickZoom(z)}
+                 use:counterRotate />
+         {/each}
+     </stacklayout>
         <gridlayout
             columns="{zoomThumbStars}*,40,{ZOOM_THUMB_STEPS - zoomThumbStars}*"
             horizontalAlignment="center"
