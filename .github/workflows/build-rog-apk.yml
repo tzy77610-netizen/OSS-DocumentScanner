@@ -95,10 +95,7 @@ jobs:
 
             - name: Fetch OpenCV & Tesseract Native Libs
               run: |
-                  if [ -f scripts/ci.prepare.sh ]; then
-                    bash scripts/ci.prepare.sh --platform android --flavor documentscanner --version 2.00.3 || true
-                  fi
-                  bash scripts/native-libs/fetch.sh 4.13.0 5.5.1 android
+                  bash scripts/ci.prepare.sh --platform android --flavor documentscanner --version 2.00.3
 
             - name: Generate Self-Signed Keystore
               run: |
