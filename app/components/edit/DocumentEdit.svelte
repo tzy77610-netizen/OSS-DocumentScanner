@@ -33,7 +33,7 @@
     import { hasOriginalImage } from '~/utils/originals';
     import { createPageSheetTranslation, getPageFit, setPageFit } from '~/utils/pageSheet';
     import { getIOSBottomInset, getIOSViewBottomInset, measureWidth } from '~/utils/safeArea';
-    import { applyPagesTransforms, detectOCROnPage, getExportMenu, hideLoading, onBackButton, showLoading, showOCRData, showSnack } from '~/utils/ui';
+    import { applyPagesTransforms, detectOCROnPage, getExportMenu, hideLoading, onBackButton, showImagePopoverMenu, showLoading, showOCRData, showSnack } from '~/utils/ui';
     import { colors, isLandscape, screenHeightDips, windowInset } from '~/variables';
 
     // technique for only specific properties to get updated on store change
