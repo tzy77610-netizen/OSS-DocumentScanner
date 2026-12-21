@@ -155,7 +155,7 @@ function setQuickZoom(target: number) {
             } else {
                 imageSource = new ImageSource(image);
                 const compressFormat = ApplicationSettings.getString(SETTINGS_IMAGE_EXPORT_FORMAT, IMG_FORMAT) as 'png' | 'jpeg' | 'jpg';
-                tempImagePath = path.join(knownFolders.temp().path, `capture_${Date.now()}.${compressQuality}`);
+                tempImagePath = path.join(knownFolders.temp().path, `capture_${Date.now()}.${compressFormat}`);
                 await imageSource.saveToFileAsync(tempImagePath, compressFormat, compressQuality);
                 //clear memory as soon as possible
                 recycleImages(imageSource);
@@ -214,12 +214,13 @@ function setQuickZoom(target: number) {
             // on Android we the capture will directly save the image to a temp directory
             // but thus maxWidth / maxHeight is ignored
             // the native capture can never call back: without a timeout the loading dialog stays up forever
+            const captureFormat = ApplicationSettings.getString(SETTINGS_IMAGE_EXPORT_FORMAT, IMG_FORMAT) || 'jpg';
             const { image } = await Promise.race([
                 cameraView.nativeView.takePicture({
                     savePhotoToDisk: __ANDROID__,
                     pictureSize: pictureSize as any,
                     storageLocation: 'file:' + knownFolders.temp().path,
-                    fileName: `capture_${Date.now()}.${compressQuality}`,
+                    fileName: `capture_${Date.now()}.${captureFormat}`,
                     flashMode: actualFlashMode,
                     // the screen is locked in portrait: the capture must follow the device
                     targetRotation: __ANDROID__ ? toSurfaceRotation($orientationDegrees) : undefined
