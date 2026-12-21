@@ -3,9 +3,9 @@ import { lc } from '~/helpers/locale';
 export const TRANSFORMS = [
     { id: 'enhance', name: lc('enhance'), subtitle: lc('enhance_desc') },
     { id: 'whitepaper', name: lc('whitepaper'), subtitle: lc('whitepaper_desc') },
+    { id: 'adaptive_bw', name: '去陰影銳利黑白', subtitle: '自動消除手機陰影並強化文字邊緣' },
     { id: 'color', name: lc('color'), subtitle: lc('color_desc') }
 ];
-
 export const PDF_OPTIONS = {
     orientation: {
         portrait: { name: lc('portrait') },
