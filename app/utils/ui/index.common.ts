@@ -1956,7 +1956,7 @@ export async function processCameraImage({
     DEV_LOG && console.log('processCameraImage', imagePath, previewResizeThreshold, quads, imageSize.width, imageSize.height, alwaysPromptForCrop);
     if (cropEnabled) {
         const start = Date.now();
-        quads = await getJSONDocumentCornersFromFile(imagePath, { resizeThreshold: previewResizeThreshold * 1.5, areaScaleMinFactor });
+        quads = await getJSONDocumentCornersFromFile(imagePath, { resizeThreshold: Math.max(previewResizeThreshold * 2.5, 1000), areaScaleMinFactor });
         DEV_LOG && console.log('processCameraImage got quads', Date.now() - start, 'ms');
     }
     if (cropEnabled && (quads.length === 0 || alwaysPromptForCrop)) {
