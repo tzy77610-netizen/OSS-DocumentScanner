@@ -2,11 +2,13 @@
 #include <ColorSimplificationTransform.h>
 #include <Utils.h>
 #include <jsoncons/json.hpp>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 using namespace detector;
 using namespace cv;
 using namespace std;
-
-// JSONCONS_ALL_MEMBER_TRAITS(cv::Point, x, y);
 
 DocumentDetector::DocumentDetector(cv::Mat &bitmap, int resizeThreshold, int imageRotation, double scale)
 {
@@ -72,15 +74,12 @@ void DocumentDetector::updateOptions(std::string _options) {
 
 void sortPoints(std::vector<cv::Point> &points)
 {
-    // sort by Y
     std::sort(points.begin(), points.end(),
               [](Point const &a, Point const &b)
               { return a.y < b.y; });
-    // sort by X
     std::sort(points.begin(), points.begin() + 2,
               [](Point const &a, Point const &b)
               { return a.x < b.x; });
-    // sort second half by  X descending
     std::sort(points.begin() + 2, points.end(),
               [](Point const &a, Point const &b)
               { return a.x > b.x; });
@@ -97,14 +96,13 @@ double angle(cv::Point pt1, cv::Point pt2, cv::Point pt0)
 }
 
 double getContourSortFactor(PointAreaMaxCosMeanCosWeight contour) {
-    return /* area */std::get<1>(contour) + /* weight */(double)std::get<4>(contour) * (1 - /* maxCos */std::get<2>(contour));
+    return std::get<1>(contour) + (double)std::get<4>(contour) * (1 - std::get<2>(contour));
 }
 bool sortByArea(PointAreaMaxCosMeanCosWeight contour1, PointAreaMaxCosMeanCosWeight contour2)
 {
     return (getContourSortFactor(contour1) > getContourSortFactor(contour2));
 }
 
-// Function to compute the intersection point of two line segments defined by Vec4i
 bool computeIntersection(const Vec4i &line1, const Vec4i &line2, Point &r)
 {
     Point o1(line1[0], line1[1]);
@@ -136,13 +134,11 @@ bool computeIntersection(const Vec4i &line1, const Vec4i &line2, Point &r)
     return false;
 }
 
-// Function to cluster intersection points based on distance
 vector<vector<Point>> clusterIntersectionPoints(const vector<Vec4i> &lines, float maxDistance)
 {
     vector<vector<Point>> clusters;
     size_t numLines = lines.size();
 
-    // Compute intersection points for each pair of line segments
     for (size_t i = 0; i < numLines; ++i)
     {
         for (size_t j = i + 1; j < numLines; ++j)
@@ -150,7 +146,6 @@ vector<vector<Point>> clusterIntersectionPoints(const vector<Vec4i> &lines, floa
             Point intersection;
             if (computeIntersection(lines[i], lines[j], intersection))
             {
-                // Check if the intersection point is close to any existing cluster
                 bool clustered = false;
                 for (auto &cluster : clusters)
                 {
@@ -166,7 +161,6 @@ vector<vector<Point>> clusterIntersectionPoints(const vector<Vec4i> &lines, floa
                     if (clustered)
                         break;
                 }
-                // If not close to any existing cluster, create a new cluster
                 if (!clustered)
                 {
                     clusters.push_back({intersection});
@@ -181,42 +175,29 @@ vector<vector<Point>> clusterIntersectionPoints(const vector<Vec4i> &lines, floa
 void DocumentDetector::findSquares(cv::Mat srcGray, double scaledWidth, double scaledHeight,
                                    std::vector<PointAreaMaxCosMeanCosWeight> &squares, cv::Mat drawImage, bool drawContours, float weight)
 {
-    int marge = static_cast<int>(scaledWidth * options.minDistanceFromBorderFactor) + options.borderSize;
-    // Contours search
+    int marge = static_cast<int>(scaledWidth * options.minDistanceFromBorderFactor) + static_cast<int>(std::max(0.0f, options.borderSize - 4.0f));
     std::vector<std::vector<cv::Point>> contours;
     vector<Vec4i> hierarchy;
     cv::findContours(srcGray, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);
-    
+
     std::sort(contours.begin(), contours.end(), compareContourAreas);
-    // if (drawContours) {
-    //     cv::drawContours(drawImage, contours, -1, (0,255,0), 2);
-    // }
     std::vector<Point> approx;
-    // std::vector<std::vector<Point>> approxs;
-    double maxAllowedArea = (scaledWidth - 2 * options.borderSize) * (scaledHeight - 2 * options.borderSize) * 0.92;
+    double maxAllowedArea = (scaledWidth - 2 * options.borderSize) * (scaledHeight - 2 * options.borderSize) * 0.97;
     for (size_t i = 0; i < contours.size(); i++)
     {
         std::vector<Point> contour = contours[i];
         double arcLength = cv::arcLength(contour, true);
         double area = cv::contourArea(contour);
-        if (arcLength < 100 || area < (scaledWidth * scaledHeight) * options.areaScaleMinFactor || area >= maxAllowedArea)
+        if (arcLength < 80 || area < (scaledWidth * scaledHeight) * options.areaScaleMinFactor || area >= maxAllowedArea)
         {
             continue;
         }
 
-        // Detection of geometric shapes
         double epsilon = arcLength * options.contoursApproxEpsilonFactor;
         cv::approxPolyDP(contour, approx, epsilon, true);
-        // approxs.push_back(approx);
 
-        // Detection of quadrilaterals among geometric shapes
         if (approx.size() == 4 && cv::isContourConvex(approx))
         {
-            // cv::RotatedRect boundingRect = cv::minAreaRect(contour);
-            // Point2f rectPoints[4];
-            // boundingRect.points(rectPoints);
-            // approx={rectPoints[0], rectPoints[1],rectPoints[2],rectPoints[3]};
-
             bool shouldIgnore = false;
             for (const cv::Point &p : approx)
             {
@@ -231,96 +212,70 @@ void DocumentDetector::findSquares(cv::Mat srcGray, double scaledWidth, double s
                 continue;
             }
 
-            // const double area = std::abs(contourArea(approx));
-//            if (area > (scaledWidth * scaledHeight) * areaScaleMinFactor)
-//            {
-
-                double maxCosine = 0.0;
-                double minCosine = 100.0;
-                double meanCosine = 0;
-                for (int j = 2; j < 6; j++)
+            double maxCosine = 0.0;
+            double minCosine = 100.0;
+            double meanCosine = 0;
+            for (int j = 2; j < 6; j++)
+            {
+                double cosine = std::abs(angle(approx[j % 4], approx[j - 2], approx[(j - 1) % 4]));
+                maxCosine = std::max(maxCosine, cosine);
+                minCosine = std::min(minCosine, cosine);
+                meanCosine += cosine;
+            }
+            if (maxCosine < options.expectedMaxCosine)
+            {
+                if (options.houghLinesThreshold > 0)
                 {
-                    double cosine = std::abs(angle(approx[j % 4], approx[j - 2], approx[(j - 1) % 4]));
-                    maxCosine = std::max(maxCosine, cosine);
-                    minCosine = std::min(minCosine, cosine);
-                    meanCosine += cosine;
-                }
-                // Selection of quadrilaterals with large enough angles
-                // std::printf("found contour %f %zu %f %f\n", area, approx.size(), minCosine, maxCosine);
-                if (maxCosine < options.expectedMaxCosine)
-                {
-                    // Mat houghLines;
-                    if (options.houghLinesThreshold > 0)
-                    {
-                        Mat houghLines = Mat(srcGray.rows, srcGray.cols, CV_8U, cv::Scalar(0, 0, 0));
-                        cv::polylines(houghLines, contour, true, Scalar(255, 0, 0), 5, 8);
+                    Mat houghLines = Mat(srcGray.rows, srcGray.cols, CV_8U, cv::Scalar(0, 0, 0));
+                    cv::polylines(houghLines, contour, true, Scalar(255, 0, 0), 5, 8);
 
-                        // std::printf("HoughLinesP %f %f %f\n", houghLinesThreshold, houghLinesMinLineLength, houghLinesMaxLineGap);
-                        vector<Vec4i> lineSegments;
-                        // will hold the results of the detection
-                        cv::HoughLinesP(houghLines, lineSegments, 1, CV_PI / 180, options.houghLinesThreshold, options.houghLinesMinLineLength, options.houghLinesMaxLineGap); // runs the actual detection
-                        // Draw the lines
-
-                        if (drawContours)
-                        {
-                            int distance = 1000;
-                            for (const auto &l : lineSegments)
-                            {
-                                // lines.push_back(convertToPolar(l));
-                                double diff = atan2(l[1] - l[3], l[0] - l[2]);
-                                int x3 = l[0] + distance * cos(diff);
-                                int y3 = l[1] + distance * sin(diff);
-                                int x4 = l[0] - distance * cos(diff);
-                                int y4 = l[1] - distance * sin(diff);
-                                cv::line(drawImage, Point(x3, y3), Point(x4, y4), Scalar(255, 255, 255), 1, cv::LINE_8);
-                            }
-                        }
-                        int maxDistance = min(scaledWidth, scaledHeight) / 10.0;
-                        vector<vector<Point>> intersectionClusters = clusterIntersectionPoints(lineSegments, maxDistance); // Adjust distance threshold as needed
-
-                        // // Print the clustered intersection points
-                        if (drawContours) {
-                            for (size_t i = 0; i < intersectionClusters.size(); ++i)
-                            {
-                                // cout << "Cluster " << i + 1 << ": ";
-                                // for (const auto& point : intersectionClusters[i]) {
-                                //     // cout << "(" << point.x << ", " << point.y << ") ";
-                                // }
-                                circle(drawImage, intersectionClusters[i][0], 4, Scalar(0, 255, 0), FILLED);
-                                // cout << endl;
-                            }
-                        }
-                        if (intersectionClusters.size() == 4)
-                        {
-
-                            approx[0] = intersectionClusters[0][0];
-                            approx[1] = intersectionClusters[1][0];
-                            approx[2] = intersectionClusters[2][0];
-                            approx[3] = intersectionClusters[3][0];
-                            if (drawContours)
-                            {
-                                sortPoints(approx);
-                            }
-                        }
-                    }
-                    // we give more weight for low cosinus (closer to 90d angles)
-                    squares.push_back(std::make_tuple(approx, area, maxCosine, meanCosine / 4.0, weight)); //area * weight * (1 - maxCosine))
+                    vector<Vec4i> lineSegments;
+                    cv::HoughLinesP(houghLines, lineSegments, 1, CV_PI / 180, options.houghLinesThreshold, options.houghLinesMinLineLength, options.houghLinesMaxLineGap);
 
                     if (drawContours)
                     {
-                        cv::polylines(drawImage, approx, true, Scalar(0, 255, 0), 1, 8);
-                        cv::polylines(drawImage, contour, true, Scalar(255, 0, 0), 1, 8);
-                        // cv::drawContours(drawImage, [approx], -1, Scalar(0, 255, 0), 1);
+                        int distance = 1000;
+                        for (const auto &l : lineSegments)
+                        {
+                            double diff = atan2(l[1] - l[3], l[0] - l[2]);
+                            int x3 = l[0] + distance * cos(diff);
+                            int y3 = l[1] + distance * sin(diff);
+                            int x4 = l[0] - distance * cos(diff);
+                            int y4 = l[1] - distance * sin(diff);
+                            cv::line(drawImage, Point(x3, y3), Point(x4, y4), Scalar(255, 255, 255), 1, cv::LINE_8);
+                        }
                     }
-                    // if (maxCosine < expectedOptimalMaxCosine && area > (scaledWidth * scaledHeight * expectedAreaFactor))
-                    // {
-                    //     return true;
-                    // }
+                    int maxDistance = min(scaledWidth, scaledHeight) / 10.0;
+                    vector<vector<Point>> intersectionClusters = clusterIntersectionPoints(lineSegments, maxDistance);
+
+                    if (drawContours) {
+                        for (size_t k = 0; k < intersectionClusters.size(); ++k)
+                        {
+                            circle(drawImage, intersectionClusters[k][0], 4, Scalar(0, 255, 0), FILLED);
+                        }
+                    }
+                    if (intersectionClusters.size() == 4)
+                    {
+                        approx[0] = intersectionClusters[0][0];
+                        approx[1] = intersectionClusters[1][0];
+                        approx[2] = intersectionClusters[2][0];
+                        approx[3] = intersectionClusters[3][0];
+                        if (drawContours)
+                        {
+                            sortPoints(approx);
+                        }
+                    }
                 }
-//            }
+                squares.push_back(std::make_tuple(approx, area, maxCosine, meanCosine / 4.0, weight));
+
+                if (drawContours)
+                {
+                    cv::polylines(drawImage, approx, true, Scalar(0, 255, 0), 1, 8);
+                    cv::polylines(drawImage, contour, true, Scalar(255, 0, 0), 1, 8);
+                }
+            }
         }
     }
-    // return false;
 }
 
 std::string DocumentDetector::scanPointToJSON()
@@ -360,15 +315,12 @@ vector<vector<cv::Point>> DocumentDetector::scanPoint(Mat &edged, Mat &image)
 void correctGamma(const Mat &img, const Mat &dest, const double gamma_)
 {
     CV_Assert(gamma_ >= 0);
-    //! [changing-contrast-brightness-gamma-correction]
     Mat lookUpTable(1, 256, CV_8U);
     uchar *p = lookUpTable.ptr();
     for (int i = 0; i < 256; ++i)
         p[i] = saturate_cast<uchar>(pow(i / 255.0, gamma_) * 255.0);
 
-    Mat res = img.clone();
     LUT(img, lookUpTable, dest);
-    //! [changing-contrast-brightness-gamma-correction]
 }
 
 DocumentDetector::PageSplitResult DocumentDetector::detectGutterAndSplit(const Mat& input,
@@ -380,28 +332,24 @@ DocumentDetector::PageSplitResult DocumentDetector::detectGutterAndSplit(const M
     Mat gray;
     if (input.channels() == 3)
         cvtColor(input, gray, COLOR_BGR2GRAY);
+    else if (input.channels() == 4)
+        cvtColor(input, gray, COLOR_BGRA2GRAY);
     else
         gray = input.clone();
 
-    // Slight blur reduces noise
     GaussianBlur(gray, gray, Size(blurSize, blurSize), 0);
 
-    // Vertical gradient (detect vertical fold)
     Mat gradX;
     Sobel(gray, gradX, CV_32F, 1, 0, 3);
-
     gradX = abs(gradX);
 
-    // Sum gradient magnitude per column
     Mat columnEnergy;
     reduce(gradX, columnEnergy, 0, REDUCE_SUM, CV_32F);
 
-    // Convert to vector for easier processing
     vector<float> energy(columnEnergy.cols);
     for (int i = 0; i < columnEnergy.cols; i++)
         energy[i] = columnEnergy.at<float>(0, i);
 
-    // Smooth energy to avoid local noise spikes
     const int smoothRadius = 15;
     vector<float> smoothEnergy(energy.size(), 0);
 
@@ -418,7 +366,6 @@ DocumentDetector::PageSplitResult DocumentDetector::detectGutterAndSplit(const M
         smoothEnergy[i] = sum / count;
     }
 
-    // Find gutter near center (avoid edges)
     int width = input.cols;
     int searchMin = width * 0.25;
     int searchMax = width * 0.75;
@@ -441,35 +388,44 @@ DocumentDetector::PageSplitResult DocumentDetector::detectGutterAndSplit(const M
 
     int minWidth = static_cast<int>(width * minPageWidthRatio);
 
-    // Left page ROI
     if (gutterX > minWidth) {
         result.leftPage = cv::Rect(0, 0, gutterX, input.rows);
         result.hasLeft = true;
     }
 
-    // Right page ROI
     if (width - gutterX > minWidth) {
         result.rightPage = cv::Rect(gutterX, 0, width - gutterX, input.rows);
         result.hasRight = true;
     }
 
-    // mark found gutter if any valid page ROI created
     result.foundGutter = (gutterX >= 0) && (result.hasLeft || result.hasRight);
 
-     return result;
+    return result;
 }
 
+static double computeMatMedian(const cv::Mat &gray)
+{
+    cv::Mat small;
+    if (gray.cols > 160 || gray.rows > 160) {
+        cv::resize(gray, small, cv::Size(80, 80), 0, 0, cv::INTER_AREA);
+    } else {
+        small = gray;
+    }
+    std::vector<uchar> vals;
+    vals.assign(small.datastart, small.dataend);
+    if (vals.empty()) return 128.0;
+    size_t mid = vals.size() / 2;
+    std::nth_element(vals.begin(), vals.begin() + mid, vals.end());
+    return static_cast<double>(vals[mid]);
+}
 
 vector<vector<cv::Point>> DocumentDetector::scanPoint(Mat &edged, Mat &image, bool drawContours)
 {
-    // auto t_start = std::chrono::high_resolution_clock::now();
     if (image.empty())
     {
         resizedImage = resizeImageMax();
         image = resizedImage;
     }
-
-
 
     if (imageRotation != 0)
     {
@@ -491,86 +447,132 @@ vector<vector<cv::Point>> DocumentDetector::scanPoint(Mat &edged, Mat &image, bo
     double width = size.width;
     double height = size.height;
     std::vector<PointAreaMaxCosMeanCosWeight> foundSquares;
-    int iterration = 0;
     cv::Mat temp1;
     cv::Mat temp2;
     if (options.medianBlurValue > 0) {
-        medianBlur(image, temp1, options.medianBlurValue);
+        int k = static_cast<int>(options.medianBlurValue) | 1;
+        medianBlur(image, temp1, k);
     } else {
         temp1 = image;
     }
 
     cv::Mat dilateStruct = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(std::max(1, (int)options.dilateAnchorSize), std::max(1, (int)options.dilateAnchorSize)));
     cv::Mat morphologyStruct = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(std::max(1, (int)options.morphologyAnchorSize), std::max(1, (int)options.morphologyAnchorSize)));
-    int channelsCount = std::min(image.channels(), 3);
-    int i = channelsCount - 1;
-    int minI = 0;
-    if (options.useChannel >= 0)
-    {
-        channelsCount = 1;
-        i = options.useChannel;
-        minI = options.useChannel;
-    }
-    // cvtColor(temp1, temp2, COLOR_BGR2GRAY);
-    // we give more weight to contours found with threshod then with higher canny
-    int weight = 3000000;
-    // bool shoudlBreak = false;
-    for (i = i; i >= minI; i--)
-    {
-        //  std::printf("testing on channel %i %i\n", i, iterration);
-        cv::extractChannel(temp1, temp2, i);
 
-        cv::threshold(temp2, edged, options.thresh, options.threshMax, cv::THRESH_BINARY);
-        cv::morphologyEx(edged, edged, cv::MORPH_CLOSE, morphologyStruct);
-        cv::dilate(edged, edged, dilateStruct);
-        findSquares(edged, width, height, foundSquares, image, drawContours, (weight--));
-        if (foundSquares.size() > 0)
-        {
-            std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
-            auto firstContour = foundSquares[0];
-            if (std::get<2>(firstContour) < options.expectedOptimalMaxCosine && std::get<1>(firstContour) > (width * height * options.expectedAreaFactor))
-            {
-                // return true;
-                i = minI;
-                break;
-            }
+    int weight = 3000000;
+    bool foundOptimal = false;
+
+    // 階段一：先進行灰階 + CLAHE局部對比增強 + 雙邊濾波去雜訊（對低對比桌面與陰影極為有效）
+    cv::Mat grayBase;
+    if (temp1.channels() == 4) {
+        cv::cvtColor(temp1, grayBase, cv::COLOR_BGRA2GRAY);
+    } else if (temp1.channels() == 3) {
+        cv::cvtColor(temp1, grayBase, cv::COLOR_BGR2GRAY);
+    } else {
+        grayBase = temp1;
+    }
+
+    cv::Mat claheGray;
+    cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.5, cv::Size(8, 8));
+    clahe->apply(grayBase, claheGray);
+
+    cv::Mat smoothGray;
+    if (options.bilateralFilterValue > 0) {
+        cv::bilateralFilter(claheGray, smoothGray, 7, 50, 50);
+    } else {
+        cv::GaussianBlur(claheGray, smoothGray, cv::Size(5, 5), 0);
+    }
+
+    // 1A. 動態 Auto-Canny（依畫面亮度自動決定高低門檻）
+    double med = computeMatMedian(smoothGray);
+    int autoLow = std::max(10, static_cast<int>(0.55 * med));
+    int autoHigh = std::min(255, static_cast<int>(1.35 * med));
+    cv::Canny(smoothGray, edged, autoLow, autoHigh);
+    cv::morphologyEx(edged, edged, cv::MORPH_CLOSE, morphologyStruct);
+    cv::dilate(edged, edged, dilateStruct);
+    findSquares(edged, width, height, foundSquares, image, drawContours, (weight--));
+    if (!foundSquares.empty()) {
+        std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
+        auto firstContour = foundSquares[0];
+        if (std::get<2>(firstContour) < options.expectedOptimalMaxCosine && std::get<1>(firstContour) > (width * height * options.expectedAreaFactor)) {
+            foundOptimal = true;
         }
-        // if (shoudlBreak)
-        // {
-        //     break;
-        // }
-        iterration++;
-        // we test over all channels to find the best contour
-        int t = 60;
-        while (t >= 10)
-        {
-            cv::Canny(temp2, edged, t * options.cannyFactor, options.cannyFactor * t * 2);
+    }
+
+    // 1B. 自適應二值化偵測（專門應對「淺色桌子放白紙」與陰影干擾）
+    if (!foundOptimal) {
+        int blockSize = std::max(15, static_cast<int>(std::min(width, height) / 14.0) | 1);
+        for (int cVal : {6, 12}) {
+            cv::adaptiveThreshold(smoothGray, edged, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C, cv::THRESH_BINARY, blockSize, cVal);
+            cv::morphologyEx(edged, edged, cv::MORPH_CLOSE, morphologyStruct);
             cv::dilate(edged, edged, dilateStruct);
             findSquares(edged, width, height, foundSquares, image, drawContours, (weight--));
-            if (foundSquares.size() > 0)
-        {
-            std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
-            auto firstContour = foundSquares[0];
-            if (std::get<2>(firstContour) < options.expectedOptimalMaxCosine && std::get<1>(firstContour) > (width * height * options.expectedAreaFactor))
-            {
-                i = minI;
-                break;
+            if (!foundSquares.empty()) {
+                std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
+                auto firstContour = foundSquares[0];
+                if (std::get<2>(firstContour) < options.expectedOptimalMaxCosine && std::get<1>(firstContour) > (width * height * options.expectedAreaFactor)) {
+                    foundOptimal = true;
+                    break;
+                }
             }
         }
-            iterration++;
-            t -= 10;
+    }
+
+    // 階段二：保留原本多通道 + 多閾值 Canny 掃描做為高可靠後援
+    if (!foundOptimal) {
+        int channelsCount = std::min(image.channels(), 3);
+        int i = channelsCount - 1;
+        int minI = 0;
+        if (options.useChannel >= 0)
+        {
+            channelsCount = 1;
+            i = options.useChannel;
+            minI = options.useChannel;
+        }
+        for (; i >= minI; i--)
+        {
+            cv::extractChannel(temp1, temp2, i);
+
+            cv::threshold(temp2, edged, options.thresh, options.threshMax, cv::THRESH_BINARY);
+            cv::morphologyEx(edged, edged, cv::MORPH_CLOSE, morphologyStruct);
+            cv::dilate(edged, edged, dilateStruct);
+            findSquares(edged, width, height, foundSquares, image, drawContours, (weight--));
+            if (!foundSquares.empty())
+            {
+                std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
+                auto firstContour = foundSquares[0];
+                if (std::get<2>(firstContour) < options.expectedOptimalMaxCosine && std::get<1>(firstContour) > (width * height * options.expectedAreaFactor))
+                {
+                    break;
+                }
+            }
+
+            int t = 60;
+            while (t >= 10)
+            {
+                cv::Canny(temp2, edged, t * options.cannyFactor, options.cannyFactor * t * 2);
+                cv::dilate(edged, edged, dilateStruct);
+                findSquares(edged, width, height, foundSquares, image, drawContours, (weight--));
+                if (!foundSquares.empty())
+                {
+                    std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
+                    auto firstContour = foundSquares[0];
+                    if (std::get<2>(firstContour) < options.expectedOptimalMaxCosine && std::get<1>(firstContour) > (width * height * options.expectedAreaFactor))
+                    {
+                        i = minI;
+                        break;
+                    }
+                }
+                t -= 10;
+            }
         }
     }
-    if (foundSquares.size() > 0)
-    {
-      int borderSize = options.borderSize;
-      // std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
-        // auto t_end = std::chrono::high_resolution_clock::now();
 
-        // auto elapsed_time_ms = duration_cast<std::chrono::milliseconds>(t_end - t_start);
-        // std::printf("found square %i %d ms\n", iterration, elapsed_time_ms.count());
+    if (!foundSquares.empty())
+    {
+        std::sort(foundSquares.begin(), foundSquares.end(), sortByArea);
+        int borderSize = options.borderSize;
         std::vector<std::vector<Point>> result;
-        // for now we return only one. Need to see how to prevent overlapping squares
         for (int i = 0; i < 1; i++)
         {
             std::vector<Point> points = std::get<0>(foundSquares[i]);
@@ -590,9 +592,9 @@ vector<vector<cv::Point>> DocumentDetector::scanPoint(Mat &edged, Mat &image, bo
     }
     return vector<vector<Point>>();
 }
+
 Mat DocumentDetector::resizeImageToSize(int size)
 {
-
     int width = image.cols;
     int height = image.rows;
     int borderSize = options.borderSize;
@@ -604,10 +606,9 @@ Mat DocumentDetector::resizeImageToSize(int size)
         resizeScale = aspectCoef;
         width = std::floor(width / aspectCoef);
         height = std::floor(height / aspectCoef);
-        Size size(width, height);
-        Mat resizedBitmap(size, CV_8UC3);
-        resize(image, resizedBitmap, size);
-//        imwrite("resized.png", resizedBitmap);
+        Size targetSize(width, height);
+        Mat resizedBitmap;
+        resize(image, resizedBitmap, targetSize);
         if (borderSize > 0)
         {
             copyMakeBorder(resizedBitmap, resizedBitmap, borderSize, borderSize, borderSize, borderSize, BORDER_CONSTANT, Scalar(0, 0, 0));
@@ -620,9 +621,6 @@ Mat DocumentDetector::resizeImageToSize(int size)
         copyMakeBorder(image, resizedBitmap, borderSize, borderSize, borderSize, borderSize, BORDER_CONSTANT, Scalar(0, 0, 0));
         return resizedBitmap;
     }
-    // Return a clone so the caller's Mat does not alias this->image.
-    // Without this, an in-place rotate() in scanPoint() would silently mutate
-    // the image passed into the DocumentDetector constructor.
     return image.clone();
 }
 Mat DocumentDetector::resizeImage()
@@ -657,6 +655,58 @@ std::vector<std::string> split(const std::string& str, const std::string& token)
     return result;
 }
 
+static void applyShadowRemovalBW(cv::Mat &srcMat, bool useRGB)
+{
+    int channels = srcMat.channels();
+    cv::Mat gray;
+    if (channels == 4) {
+        cv::cvtColor(srcMat, gray, useRGB ? cv::COLOR_RGBA2GRAY : cv::COLOR_BGRA2GRAY);
+    } else if (channels == 3) {
+        cv::cvtColor(srcMat, gray, useRGB ? cv::COLOR_RGB2GRAY : cv::COLOR_BGR2GRAY);
+    } else {
+        gray = srcMat.clone();
+    }
+
+    // 降採樣快速估算紙張光照背景，大幅加速且支援千萬畫素照片
+    int smallW = std::max(64, gray.cols / 4);
+    int smallH = std::max(64, gray.rows / 4);
+    cv::Mat smallGray, smallBg, bg;
+    cv::resize(gray, smallGray, cv::Size(smallW, smallH), 0, 0, cv::INTER_AREA);
+    int kSize = std::max(15, (std::min(smallW, smallH) / 18) | 1);
+    cv::Mat morphKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(kSize, kSize));
+    cv::morphologyEx(smallGray, smallBg, cv::MORPH_CLOSE, morphKernel);
+    cv::GaussianBlur(smallBg, smallBg, cv::Size(kSize, kSize), 0);
+    cv::resize(smallBg, bg, gray.size(), 0, 0, cv::INTER_LINEAR);
+
+    // 除法正規化：扣除手機/手部陰影，保留文字邊緣平滑度
+    cv::Mat norm;
+    cv::divide(gray, bg, norm, 255.0);
+
+    // 溫和銳化文字邊緣
+    cv::Mat blurred, sharpened;
+    cv::GaussianBlur(norm, blurred, cv::Size(0, 0), 1.5);
+    cv::addWeighted(norm, 1.45, blurred, -0.45, 0, sharpened);
+
+    // 高對比漂白曲線：[90..215] -> [0..255]
+    cv::Mat bw;
+    sharpened.convertTo(bw, CV_8U, 255.0 / 125.0, -90.0 * 255.0 / 125.0);
+
+    if (channels == 1) {
+        srcMat = bw;
+    } else if (channels == 3) {
+        cv::cvtColor(bw, srcMat, cv::COLOR_GRAY2BGR);
+    } else if (channels == 4) {
+        std::vector<cv::Mat> ch(4);
+        cv::split(srcMat, ch);
+        cv::Mat out;
+        cv::cvtColor(bw, out, cv::COLOR_GRAY2BGRA);
+        std::vector<cv::Mat> outCh(4);
+        cv::split(out, outCh);
+        outCh[3] = ch[3];
+        cv::merge(outCh, srcMat);
+    }
+}
+
 void DocumentDetector::applyTransforms(Mat &srcMat, std::string transforms, bool useRGB, CropColorLayout layout)
 {
     if (srcMat.empty() || transforms.empty()) {
@@ -676,20 +726,55 @@ void DocumentDetector::applyTransforms(Mat &srcMat, std::string transforms, bool
                     try {
                         cleanColorTransform(srcMat, options.size() == 2 ? options[1] : std::string(), useRGB, layout);
                     } catch (const std::exception &) {
-                        // Ignore a malformed transform, as with the other filters.
                     }
+                }
+            }
+            else if (transform == "adaptive_bw")
+            {
+                try {
+                    applyShadowRemovalBW(srcMat, useRGB || layout != CropColorLayout::Standalone);
+                } catch (const std::exception &) {
                 }
             }
             else if (transform.rfind("enhance", 0) == 0)
             {
-                try { cv::detailEnhance(srcMat, srcMat, 10, 0.15); }
-                catch (const std::exception &e) {
-                    // __android_log_print(ANDROID_LOG_WARN, TAG, "detailEnhance failed: %s", e.what());
+                try {
+                    int ch = srcMat.channels();
+                    if (ch == 1) {
+                        cv::Mat blurred;
+                        cv::GaussianBlur(srcMat, blurred, cv::Size(0, 0), 1.5);
+                        cv::addWeighted(srcMat, 1.4, blurred, -0.4, 0, srcMat);
+                    } else {
+                        cv::Mat work3;
+                        cv::Mat alpha;
+                        bool isRGBA = useRGB || layout != CropColorLayout::Standalone;
+                        if (ch == 4) {
+                            std::vector<cv::Mat> planes(4);
+                            cv::split(srcMat, planes);
+                            alpha = planes[3];
+                            cv::cvtColor(srcMat, work3, isRGBA ? cv::COLOR_RGBA2RGB : cv::COLOR_BGRA2BGR);
+                        } else {
+                            work3 = srcMat;
+                        }
+                        cv::detailEnhance(work3, work3, 10, 0.25f);
+                        cv::Mat blurred;
+                        cv::GaussianBlur(work3, blurred, cv::Size(0, 0), 1.2);
+                        cv::addWeighted(work3, 1.28, blurred, -0.28, 0, work3);
+                        if (ch == 4) {
+                            cv::Mat out4;
+                            cv::cvtColor(work3, out4, isRGBA ? cv::COLOR_RGB2RGBA : cv::COLOR_BGR2BGRA);
+                            std::vector<cv::Mat> outPlanes(4);
+                            cv::split(out4, outPlanes);
+                            outPlanes[3] = alpha;
+                            cv::merge(outPlanes, srcMat);
+                        }
+                    }
+                }
+                catch (const std::exception &) {
                 }
             }
             else if (transform.rfind("color", 0) == 0)
             {
-                // safer parsing with defaults and catching conversion errors
                 int resizeThreshold = 100;
                 int colorsFilterDistanceThreshold = 20;
                 int distanceThreshold = 40;
@@ -701,19 +786,16 @@ void DocumentDetector::applyTransforms(Mat &srcMat, std::string transforms, bool
                     if (options.size() > 2) distanceThreshold = std::stoi(options[2]);
                     if (options.size() > 3) paletteNbColors = std::stoi(options[3]);
                     if (options.size() > 4) colorSpace = static_cast<ColorSpace>(std::stoi(options[4]));
-                } catch (const std::exception &e) {
-                    // __android_log_print(ANDROID_LOG_WARN, TAG, "color transform parse failed: %s", e.what());
+                } catch (const std::exception &) {
                 }
                 try {
                     colorSimplificationTransform(srcMat, srcMat, useRGB, resizeThreshold, colorsFilterDistanceThreshold, distanceThreshold, paletteNbColors, colorSpace, paletteColorSpace);
-                } catch (const std::exception &e) {
-                    // __android_log_print(ANDROID_LOG_WARN, TAG, "colorSimplificationTransform failed: %s", e.what());
+                } catch (const std::exception &) {
                 }
             }
         }
     }
-    catch (const std::exception &e)
+    catch (const std::exception &)
     {
-        // __android_log_print(ANDROID_LOG_ERROR, TAG, "applyTransforms unexpected error: %s", e.what());
     }
- }
+}
