@@ -751,6 +751,17 @@ function setQuickZoom(target: number) {
             {/if}
             <stacklayout col={2} orientation="horizontal">
                 <uibutton
+                 class="overlayIconButton"
+                 accessibilityLabel="自動存相簿"
+                 color="white"
+                 height={44}
+                 margin={4}
+                 variant={autoSaveGallery ? activeButtonVariant : overlayButtonVariant}
+                 width={44}
+                 {...{ src: appIcon('save_gallery') }}
+                 on:tap={toggleAutoSaveGallery}
+                 use:counterRotate />
+                <uibutton
                     class="overlayIconButton"
                     accessibilityLabel={lc('flash_mode')}
                     color="white"
