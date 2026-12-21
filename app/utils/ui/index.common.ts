@@ -115,7 +115,7 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
         const noDetectionMargin = ApplicationSettings.getNumber('documentNotDetectedMargin', DOCUMENT_NOT_DETECTED_MARGIN);
         const previewResizeThreshold = ApplicationSettings.getNumber('previewResizeThreshold', PREVIEW_RESIZE_THRESHOLD);
         const areaScaleMinFactor = ApplicationSettings.getNumber('areaScaleMinFactor', AREA_SCALE_MIN_FACTOR);
-        const resizeThreshold = previewResizeThreshold * 1.5;
+        const resizeThreshold = Math.max(previewResizeThreshold * 2.5, 1000);
         const cropEnabled = ApplicationSettings.getBoolean(SETTINGS_CROP_ENABLED, CROP_ENABLED);
 
         const fileNames = new Map<string, string>();
