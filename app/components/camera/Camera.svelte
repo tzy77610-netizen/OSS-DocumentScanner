@@ -82,7 +82,22 @@
     const imageExportSettings = getImageExportSettings();
     const compressQuality = imageExportSettings.imageQuality;
     $: ApplicationSettings.setBoolean('batchMode', batchMode);
+    let autoSaveGallery = ApplicationSettings.getBoolean('autoSaveGallery', false);
+$: ApplicationSettings.setBoolean('autoSaveGallery', autoSaveGallery);
 
+function toggleAutoSaveGallery() {
+    autoSaveGallery = !autoSaveGallery;
+    batchMessage = `自動存相簿: ${autoSaveGallery ? lc('on') : lc('off')}`;
+    clearTimeout(batchMessageTimeout);
+    batchMessageTimeout = setTimeout(() => (batchMessage = null), 1500);
+}
+
+function setQuickZoom(target: number) {
+    const clamped = clampZoom(target, minZoom, maxZoom, neutralZoom);
+    zoom = clamped;
+    floatZoom = clamped;
+    ApplicationSettings.setNumber('defaultZoom', zoom);
+}
     async function showDocumentsList() {
         if (startOnCam) {
             if (CARD_APP) {
