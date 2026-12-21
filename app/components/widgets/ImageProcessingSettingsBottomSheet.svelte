@@ -99,7 +99,7 @@
     // the preview is in the items: a cell only reads what depends on its item
     $: filters = ColorMatricesTypes.map((k) => ({
         ...k,
-        text: lc(k.id),
+        text: (k as any).label || lc(k.id),
         colorType: k.id,
         previewSrc
     }));
