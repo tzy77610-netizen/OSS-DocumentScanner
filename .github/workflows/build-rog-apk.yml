@@ -1,0 +1,126 @@
+name: Build ROG Phone 8 APK
+
+on:
+    workflow_dispatch:
+
+jobs:
+    build-android-apk:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+
+        env:
+            APP_ID: com.akylas.documentscanner
+            APP_BUILD_PATH: build/documentscanner
+            APP_RESOURCES: App_Resources/documentscanner
+            IGNORE_APP_SCOPE: cardwallet
+            PROJECT_NAME: nsdocumentscanner
+            KEYSTORE_PATH: /tmp/rog-release.keystore
+            KEYSTORE_PASSWORD: rogscanner123
+            KEYSTORE_ALIAS: documents
+            KEYSTORE_ALIAS_PASSWORD: rogscanner123
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+              with:
+                  submodules: recursive
+
+            - name: Free Disk Space
+              uses: jlumbroso/free-disk-space@main
+              with:
+                  tool-cache: false
+                  android: false
+                  dotnet: true
+                  haskell: true
+                  large-packages: false
+                  docker-images: true
+                  swap-storage: true
+
+            - name: Setup Java 17
+              uses: actions/setup-java@v4
+              with:
+                  java-version: '17'
+                  distribution: 'temurin'
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: '20'
+
+            - name: Setup Android SDK & NDK
+              uses: android-actions/setup-android@v3
+            - name: Install Android NDK 27.3.13750724
+              run: |
+                  source scripts/native-libs/versions.env
+                  yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NATIVE_LIBS_NDK_VERSION" >/dev/null
+                  echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NATIVE_LIBS_NDK_VERSION" >> "$GITHUB_ENV"
+
+            - name: Enable Corepack & Yarn
+              run: |
+                  corepack enable
+                  yarn --version
+
+            - name: Install NativeScript CLI
+              run: |
+                  sudo apt-get update && sudo apt-get install -y jq unzip wget
+                  python3 -m pip install --upgrade pip six --break-system-packages || python3 -m pip install --upgrade pip six
+                  npm i -g @akylas/nativescript-cli --ignore-scripts --legacy-peer-deps
+                  ns package-manager set yarn2
+                  ns usage-reporting disable
+                  ns error-reporting disable
+
+            - name: Clean non-patch resolutions
+              run: |
+                  node -e '
+                    const fs = require("fs");
+                    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+                    if (pkg.resolutions) {
+                      pkg.resolutions = Object.fromEntries(
+                        Object.entries(pkg.resolutions).filter(([_, v]) => typeof v === "string" && v.startsWith("patch:"))
+                      );
+                      fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+                    }
+                  '
+
+            - name: Install JS Dependencies
+              env:
+                  YARN_ENABLE_IMMUTABLE_INSTALLS: false
+              run: yarn install
+
+            - name: Fetch OpenCV & Tesseract Native Libs
+              run: |
+                  sh scripts/native-libs/fetch.sh 4.13.0 5.5.1 android
+                  if [ -f scripts/ci.prepare.sh ]; then
+                    sh scripts/ci.prepare.sh --platform android --flavor documentscanner --version 2.00.3 || true
+                  fi
+
+            - name: Generate Self-Signed Keystore
+              run: |
+                  keytool -genkeypair -v -keystore "$KEYSTORE_PATH" \
+                    -alias "$KEYSTORE_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+                    -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_ALIAS_PASSWORD" \
+                    -dname "CN=ROGScanner, OU=Personal, O=Personal, L=Taipei, ST=Taiwan, C=TW"
+
+            - name: Build arm64-v8a APK
+              run: |
+                  npx cross-var ns build android --release --clean \
+                    --key-store-path "$KEYSTORE_PATH" \
+                    --key-store-password "$KEYSTORE_PASSWORD" \
+                    --key-store-alias "$KEYSTORE_ALIAS" \
+                    --key-store-alias-password "$KEYSTORE_ALIAS_PASSWORD" \
+                    --env.adhoc --env.playStoreBuild=0 --env.sentry=0 --env.sourceMap=0 \
+                    --gradleArgs=-PsplitEnabled --gradleArgs=-PabiFilters=arm64-v8a
+
+            - name: Collect APK
+              run: |
+                  mkdir -p dist
+                  find "$APP_BUILD_PATH" platforms -name "*.apk" -exec cp {} dist/ \; || true
+                  ls -la dist
+
+            - name: Upload APK Artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: ROGPhone8-DocumentScanner-APK
+                  path: dist/*.apk
+                  retention-days: 14
+                  if-no-files-found: error
