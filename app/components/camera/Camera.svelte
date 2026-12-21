@@ -676,18 +676,24 @@ function setQuickZoom(target: number) {
             floatZoom = zoom;
             DEV_LOG && console.log('onCameraOpen', minZoom, maxZoom, zoom);
             if (__ANDROID__) {
-                // the user defined one, else the highest resolution
-                // read live: the user can set it while the camera is open
-                const resolution = ApplicationSettings.getBoolean(SETTINGS_CAMERA_USER_DEFINED_RESOLUTION, false)
-                    ? cameraView.nativeView.getCurrentResolutionInfo()
-                    : cameraView.nativeView.getAllAvailablePictureSizes()[0];
-                if (resolution) {
-                    cameraOptionsStore.update((state) => {
-                        state['aspectRatio'] = resolution.aspectRatio;
-                        state['pictureSize'] = resolution.pictureSize;
-                        return state;
-                    });
-                }
+             const allSizes = cameraView.nativeView.getAllAvailablePictureSizes() || [];
+             const pickHighest43 = (sizes: { pictureSize: string; aspectRatio: string }[]) => {
+                 if (!sizes.length) return null;
+                 const parsePixels = (ps: string) => {
+                     const parts = ps?.split('x').map(Number);
+                     return parts?.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) ? { w: parts[0], h: parts[1], px: parts[0] * parts[1] } : { w: 0, h: 0, px: 0 };
+                 };
+                 const fourThree = sizes.filter((s) => {
+                     if (s.aspectRatio === '4:3') return true;
+                     const { w, h } = parsePixels(s.pictureSize);
+                     return h > 0 && Math.abs(w / h - 4 / 3) < 0.05;
+                 });
+                 const pool = fourThree.length ? fourThree : sizes;
+                 return pool.reduce((best, cur) => (parsePixels(cur.pictureSize).px > parsePixels(best.pictureSize).px ? cur : best), pool[0]);
+             };
+             const resolution = ApplicationSettings.getBoolean(SETTINGS_CAMERA_USER_DEFINED_RESOLUTION, false)
+                 ? cameraView.nativeView.getCurrentResolutionInfo()
+                 : pickHighest43(allSizes);
             }
             cameraOpened = true;
         } catch (error) {
