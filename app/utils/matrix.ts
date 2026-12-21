@@ -9,7 +9,7 @@ import { DEFAULT_BRIGHTNESS, DEFAULT_CONTRAST } from './constants';
 //     polaroid: [1.438, -0.062, -0.062, 0, 0, -0.122, 1.378, -0.122, 0, 0, -0.016, -0.016, 1.483, 0, 0, 0, 0, 0, 1, 0]
 // };
 
-const sortPriority = ['normal', 'grayscale', 'bw', 'sepia', 'invert', 'polaroid'];
+const sortPriority = ['normal', 'doc_color', 'doc_bw', 'cool_clean', 'grayscale', 'bw', 'sepia', 'invert', 'polaroid'];
 export const ColorMatricesTypes = Object.keys(ColorMatrices)
     .filter((s) => sortPriority.indexOf(s) !== -1)
     .sort((a, b) => {
