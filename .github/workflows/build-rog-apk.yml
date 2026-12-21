@@ -95,10 +95,10 @@ jobs:
 
             - name: Fetch OpenCV & Tesseract Native Libs
               run: |
-                  sh scripts/native-libs/fetch.sh 4.13.0 5.5.1 android
                   if [ -f scripts/ci.prepare.sh ]; then
-                    sh scripts/ci.prepare.sh --platform android --flavor documentscanner --version 2.00.3 || true
+                    bash scripts/ci.prepare.sh --platform android --flavor documentscanner --version 2.00.3 || true
                   fi
+                  bash scripts/native-libs/fetch.sh 4.13.0 5.5.1 android
 
             - name: Generate Self-Signed Keystore
               run: |
@@ -109,7 +109,7 @@ jobs:
 
             - name: Build arm64-v8a APK
               run: |
-                  npx cross-var ns build android --release --clean \
+                  ns build android --release --clean \
                     --key-store-path "$KEYSTORE_PATH" \
                     --key-store-password "$KEYSTORE_PASSWORD" \
                     --key-store-alias "$KEYSTORE_ALIAS" \
@@ -120,7 +120,7 @@ jobs:
             - name: Collect APK
               run: |
                   mkdir -p dist
-                  find "$APP_BUILD_PATH" platforms -name "*.apk" -exec cp {} dist/ \; || true
+                  find "$APP_BUILD_PATH" platforms -name "*.apk" -exec cp {} dist/ \; 2>/dev/null || true
                   ls -la dist
 
             - name: Upload APK Artifact
