@@ -5,7 +5,6 @@ const playstoreBuild = !!process.env['PLAY_STORE_BUILD'];
 
 const id = process.env['APP_ID'];
 const CARD_APP = id === 'com.akylas.cardwallet';
-// the akylas runtime lacks the Mac Catalyst fixes of @nativescript/ios 9.1
 const catalystBuild = process.argv.includes('catalyst');
 module.exports = {
     ignoredNativeDependencies: [].concat(sentryEnabled ? [] : ['@nativescript-community/sentry']).concat(playstoreBuild ? [] : ['@akylas/nativescript-inapp-purchase']),
@@ -20,17 +19,14 @@ module.exports = {
     forceLog: loggingEnabled,
     profiling: timelineEnabled ? 'timeline' : undefined,
     i18n: {
-        defaultLanguage: 'en'
+        defaultLanguage: 'zh_Hant'
     },
     ios: {
-        // runtimePackageName: catalystBuild ? '@nativescript/ios' : '@akylas/nativescript-ios-runtime'
     },
     android: {
         ignoredNativeDependencies: ['@akylas/nativescript-inapp-purchase'],
         plugins: {
             'plugin-nativeprocessor': {
-                // based on the app the plugin is built with our without qrcode.
-                // so both apps cant use the same aar. we use a suffix to differentiate them
                 aarSuffix: CARD_APP ? '-cardwallet' : '-documentscanner'
             }
         },
@@ -38,7 +34,6 @@ module.exports = {
         gradleVersion: '9.7.1',
         markingMode: 'none',
         codeCache: true,
-        // for cardwallet we enable qrcode. and then we filter aar to only use the one we want
         gradleArgs: CARD_APP ? ['-PwithQRCode', '-PaarIgnoreFilter=**/*documentscanner*'] : ['-PaarIgnoreFilter=**/*cardwallet*'],
         enableMultithreadedJavascript: false,
         handleTimeZoneChanges: true,
