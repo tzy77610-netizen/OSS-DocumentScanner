@@ -53,7 +53,6 @@ $lang.subscribe((newLang: string) => {
     DEV_LOG && console.log('changed lang', lang, Device.region);
     loadDayjsLang(lang);
     try {
-        // const localeData = require(`~/i18n/${lang}.json`);
         loadLocaleJSON(lang, `~/i18n/${lang}.json`, `~/i18n/${FALLBACK_LOCALE}.json`);
     } catch (err) {
         console.error(lang, `~/i18n/${lang}.json`, File.exists(`~/i18n/${lang}.json`), err, err.stack);
@@ -67,7 +66,6 @@ function setLang(newLang) {
         overrideNativeLocale(actualNewLang);
         clearCurrentLocale();
     } else {
-        // Application.android.foregroundActivity?.recreate();
         try {
             let appLocale: androidx.core.os.LocaleListCompat;
             if (newLang === 'auto') {
@@ -85,10 +83,8 @@ function setLang(newLang) {
                 }
             }
             DEV_LOG && console.log('appLocale', appLocale.toLanguageTags(), actualNewLang);
-            // Call this on the main thread as it may require Activity.restart()
             androidx.appcompat.app.AppCompatDelegate['setApplicationLocales'](appLocale);
             clearCurrentLocale();
-            // TODO: check why getEmptyLocaleList does not reset the locale to system
             actualNewLang = getActualLanguage(newLang);
         } catch (error) {
             console.error(error, error.stack);
@@ -96,8 +92,6 @@ function setLang(newLang) {
     }
     $lang.set(actualNewLang);
 }
-
-// const rtf = new Intl.RelativeTimeFormat('es');
 
 export function formatDate(date: number | string | dayjs.Dayjs, formatStr: string = 'dddd LT') {
     if (date) {
@@ -108,7 +102,6 @@ export function formatDate(date: number | string | dayjs.Dayjs, formatStr: strin
         if (clock_24 && formatStr.indexOf('LT') >= 0) {
             formatStr.replace(/LT/g, 'HH:mm');
         } else if (clock_24 && formatStr.indexOf('LTS') >= 0) {
-            // formatStr = 'HH:mm:ss';
             formatStr.replace(/LTS/g, 'HH:mm:ss');
         }
         return capitalize((date as dayjs.Dayjs).format(formatStr));
@@ -133,8 +126,6 @@ export function formatTime(date: number | dayjs.Dayjs | string | Date, formatStr
 prefs.on('key:language', () => {
     const newLanguage = getSavedLanguage();
     DEV_LOG && console.log('language changed', lang, getActualLanguage(newLanguage), newLanguage);
-    // on pref change we are updating
-    // if "auto" then getActualLanguage will return lang value and we still need to update
     if (newLanguage !== 'auto' && getActualLanguage(newLanguage) === lang) {
         return;
     }
@@ -143,10 +134,8 @@ prefs.on('key:language', () => {
 
 prefs.on('key:clock_24', () => {
     const newValue = ApplicationSettings.getBoolean('clock_24', default24Clock);
-    // DEV_LOG && console.log('clock_24 changed', newValue);
     clock_24 = newValue;
     clock_24Store.set(newValue);
-    // we fake a language change to update the UI
     globalObservable.notify({ eventName: SETTINGS_LANGUAGE, data: lang, clock_24: true });
 });
 
@@ -162,7 +151,6 @@ export function getCurrentISO3Language() {
     return toTesseractLanguage(getISO3Language(lang), lang);
 }
 async function internalSelectLanguage() {
-    // try {
     const actions = SUPPORTED_LOCALES;
     const currentLanguage = getSavedLanguage();
     let selectedIndex = -1;
@@ -202,13 +190,14 @@ export async function selectLanguage() {
     }
 }
 
-// TODO: on android 13 check for per app language, we dont need to store it
-setLang(deviceLanguage);
+if (!ApplicationSettings.hasKey(SETTINGS_LANGUAGE)) {
+    ApplicationSettings.setString(SETTINGS_LANGUAGE, 'zh_Hant');
+}
+const savedLang = getSavedLanguage();
+setLang(savedLang === 'auto' ? deviceLanguage : savedLang);
 
 if (__ANDROID__) {
     Application.android.on(Application.android.activityStartedEvent, () => {
-        // on android after switching to auto we dont get the actual language
-        // before an activity restart
         const lang = ApplicationSettings.getString(SETTINGS_LANGUAGE, DEFAULT_LOCALE);
         if (lang === 'auto') {
             const actualNewLang = getActualLanguage(lang);
@@ -226,7 +215,6 @@ export const slt = derived([$lang], () => lt);
 export const slu = derived([$lang], () => lu);
 export const slp = derived([$lang], () => lp);
 export const slcp = derived([$lang], () => lcp);
-// export const sconvertDuration = derived([$lang], () => convertDuration);
 export const scformatDate = derived($lang, () => formatDate);
 export const scformatTime = derived([$lang, clock_24Store], () => formatTime);
 export const sgetLocaleDisplayName = derived([$lang], () => getLocaleDisplayName);
