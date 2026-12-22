@@ -113,7 +113,7 @@ jobs:
 
             - name: Fetch OpenCV & Tesseract Native Libs
               run: |
-                  bash scripts/ci.prepare.sh --platform android --flavor documentscanner --version 2.00.3
+                  bash scripts/ci.prepare.sh --platform android --flavor documentscanner --version 1.0.0
 
             - name: Generate Self-Signed Keystore
               run: |
@@ -129,7 +129,7 @@ jobs:
                     --key-store-password "$KEYSTORE_PASSWORD" \
                     --key-store-alias "$KEYSTORE_ALIAS" \
                     --key-store-alias-password "$KEYSTORE_ALIAS_PASSWORD" \
-                    --env.adhoc --env.playStoreBuild=0 --env.sentry=0 --env.sourceMap=0 \
+                    --env.adhoc --env.playStoreBuild=0 --env.sentry=0 --env.sourceMap=0 --env.locale=zh_Hant \
                     --gradleArgs="-PsplitEnabled -PabiFilters=arm64-v8a"
 
             - name: Collect APK
