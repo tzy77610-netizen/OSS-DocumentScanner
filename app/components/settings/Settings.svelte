@@ -1,20 +1,17 @@
 <script context="module" lang="ts">
-    import { share } from '@akylas/nativescript-app-utils/share';
     import { Template } from '@nativescript-community/svelte-native/components';
     import { CheckBox } from '@nativescript-community/ui-checkbox';
     import { openFilePicker, pickFolder, saveFile } from '@nativescript-community/ui-document-picker';
     import { showBottomSheet } from '@nativescript-community/ui-bottomsheet/svelte';
     import { alert, confirm } from '@nativescript-community/ui-dialogs';
-    import { TextField, TextFieldProperties } from '@nativescript-community/ui-textfield';
-    import { TextView } from '@nativescript-community/ui-textview';
-    import { ApplicationSettings, File, ScrollView, StackLayout, knownFolders, path } from '@nativescript/core';
-    import { presentInAppSponsorBottomsheet } from '@shared/utils/inapp-purchase';
-    import { Sentry, startSentry, stopSentry } from '@shared/utils/sentry';
+    import { TextFieldProperties } from '@nativescript-community/ui-textfield';
+    import { ApplicationSettings, File, knownFolders, path } from '@nativescript/core';
+    import { startSentry, stopSentry } from '@shared/utils/sentry';
     import { showError } from '@shared/utils/showError';
     import { goBack, navigate } from '@shared/utils/svelte/ui';
     import dayjs from 'dayjs';
     import { filesize } from 'filesize';
-    import { getLocaleDisplayName, l, lc, lu, selectLanguage, slc } from '~/helpers/locale';
+    import { getLocaleDisplayName, lc, lu, selectLanguage, slc } from '~/helpers/locale';
     import { getColorThemeDisplayName, getThemeDisplayName, selectColorTheme, selectTheme } from '~/helpers/theme';
     import { backupWorkerService } from '~/services/backupWorker';
     import { DocumentsService, documentsService } from '~/services/documents';
@@ -88,15 +85,14 @@
     import { PDF_OPTIONS } from '~/utils/localized_constant';
     import { getSettingsIconProps, getSettingsRowProps } from '~/utils/settingsRows';
     import { restoreSettings } from '~/utils/settings.android';
-    import { createView, getNameFormatHTMLArgs, hideLoading, openLink, showLoading, showSnack } from '~/utils/ui';
+    import { getDirectoryName, getNameFormatHTMLArgs, hideLoading, openLink, showLoading, showSnack } from '~/utils/ui';
     import { restartApp, toggleQuickSetting } from '~/utils/utils';
-    import { colors, fontScale, fonts, hasCamera, isLandscape } from '~/variables';
+    import { colors, fontScale, hasCamera, isLandscape } from '~/variables';
     import OCRSettingsBottomSheet from '~/components/ocr/OCRSettingsBottomSheet.svelte';
     import BaseSettingsPage, { getStoreSetting } from '@shared/components/BaseSettingsPage.svelte';
     import AppPageRoot from '~/components/common/AppPageRoot.svelte';
-    import { appIcon } from '~/utils/appIcons';
-    const version = __APP_VERSION__ + ' Build ' + __APP_BUILD_NUMBER__;
-    const variant = 'outline';
+
+    const version = 'v' + __APP_VERSION__ + ' (Build ' + __APP_BUILD_NUMBER__ + ')';
 
     const numberTextFieldProperties = {
         keyboardType: 'integer'
@@ -143,10 +139,6 @@
 </script>
 
 <script lang="ts">
-    // technique for only specific properties to get updated on store change
-    // let { colorOnSurfaceVariant } = $colors;
-    // $: ({ colorOnSurfaceVariant } = $colors);
-
     $: ({ colorOnBackground } = $colors);
 
     const getRowProps = (item) => getSettingsRowProps(item, $colors, __IOS__);
@@ -154,13 +146,10 @@
 
     let settingsCollectionView: BaseSettingsPage;
 
-    // const searchFilter: string = null;
-
     const dataSettingsAvailable = __ANDROID__ && android.os.Environment.getExternalStorageState() === 'mounted';
 
     export let title = null;
     export let id = 'settingsPage';
-    const optionsMenu = [{ title: lc('send_feedback'), onSelect: () => onTap({ id: 'feedback' }, null) }];
     export let subSettingsOptions: string = null;
     export let searchable: boolean = null;
     export let searchItemsProvider: (items: any[], filter: string) => any[] = null;
@@ -193,6 +182,37 @@
         }
     }
     updateDocumentsStorageSizes();
+
+    function createDefaultImageFolderItem() {
+        return {
+            type: 'rightIcon',
+            icon: 'mdi-folder-image',
+            key: 'image_export_directory',
+            title: lc('default_image_folder'),
+            description: () => {
+                const dir = ApplicationSettings.getString('image_export_directory', '');
+                return dir ? `目前設定：${getDirectoryName(dir)}` : '未設定（預設直接存入手機相簿）';
+            },
+            rightBtnIcon: 'mdi-restore',
+            onTap: async () => {
+                const result = await pickFolder({
+                    multipleSelection: false,
+                    forceSAF: true,
+                    permissions: { write: true, persistable: true, read: true }
+                });
+                if (result?.folders?.length) {
+                    const exportDirectory = result.folders[0];
+                    ApplicationSettings.setString('image_export_directory', exportDirectory);
+                    return true;
+                }
+            },
+            onRightIconTap: () => {
+                ApplicationSettings.remove('image_export_directory');
+                showSnack({ message: '已重置為預設存入手機相簿' });
+                return true;
+            }
+        };
+    }
 
     function getSubSettings(id: string) {
         switch (id) {
@@ -268,6 +288,7 @@
                 ];
             case 'images':
                 return [
+                    ...(__ANDROID__ ? [createDefaultImageFolderItem()] : []),
                     {
                         id: 'setting',
                         key: SETTINGS_IMAGE_EXPORT_FORMAT,
@@ -295,7 +316,7 @@
                         rightValue: () => {
                             switch (ApplicationSettings.getString(SETTINGS_IMPORT_PDF_IMAGES, PDF_IMPORT_IMAGES)) {
                                 case PDFImportImages.ask:
-                                    return PDFImportImages.ask.toUpperCase();
+                                    return lc('ask_everytime');
                                 case PDFImportImages.never:
                                     return lu('page');
                                 case PDFImportImages.always:
@@ -545,7 +566,6 @@
                                                   }
                                                   showLoading(lc('moving_files'));
                                                   const srcDbPath = path.join(srcFolder, DocumentsService.DB_NAME);
-                                                  // the db is in WAL mode: flush it into the file before copying it
                                                   await documentsService.db.db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
                                                   await File.fromPath(srcDbPath).copy(path.join(dstFolder, DocumentsService.DB_NAME));
                                                   await copyFolderContent(path.join(srcFolder, 'data'), path.join(dstFolder, 'data'));
@@ -620,7 +640,7 @@
             options || [
                 {
                     type: 'header',
-                    title: lc('donate')
+                    title: 'ROG8文件掃描'
                 },
                 {
                     type: 'sectionheader',
@@ -646,6 +666,7 @@
                 subSettingsItem('ocr', 'mdi-ocr', lc('ocr'), lc('ocr_settings')),
                 ...($hasCamera ? [subSettingsItem('autoscan', 'mdi-file-star-four-points', lc('autoscan'), lc('autoscan_settings'))] : []),
                 { type: 'sectionheader', title: lc('documents') },
+                ...(__ANDROID__ ? [createDefaultImageFolderItem()] : []),
                 subSettingsItem('document_naming', 'mdi-file-document-edit', lc('document_naming_template'), lc('document_naming_settings')),
                 subSettingsItem('pdf_import', 'mdi-file-pdf-box', lc('pdf_import'), lc('pdf_import_settings')),
                 subSettingsItem('pdf_export', 'mdi-file-pdf-box', lc('pdf_export'), lc('pdf_export_settings')),
@@ -685,38 +706,15 @@
                     description: lc('import_settings_desc')
                 },
                 { type: 'sectionheader', title: lc('about') },
-                ...(PLAY_STORE_BUILD ? [subSettingsItem('debugging', 'mdi-bug-outline', lc('debugging'), lc('debugging_settings_desc'))] : []),
                 {
                     id: 'third_party',
                     title: lc('third_parties'),
                     description: lc('list_used_third_parties')
-                },
-                ...(PLAY_STORE_BUILD
-                    ? [
-                          {
-                              type: 'rightIcon',
-                              id: 'review',
-                              rightBtnIcon: 'mdi-chevron-right',
-                              title: lc('review_application')
-                          }
-                      ]
-                    : [])
+                }
             ]
         );
     }
 
-    async function onLongPress(id, event) {
-        try {
-            switch (id) {
-                case 'version':
-                    if (SENTRY_ENABLED) {
-                        throw new Error('test error');
-                    }
-            }
-        } catch (error) {
-            showError(error);
-        }
-    }
     function updateItem(item, key = 'key') {
         settingsCollectionView?.updateItem?.(item, key);
     }
@@ -775,7 +773,6 @@
                 case 'import_settings':
                     const result = await openFilePicker({
                         extensions: ['json'],
-
                         multipleSelection: false,
                         pickerMode: 0,
                         forceSAF: true
@@ -800,9 +797,6 @@
                         }
                     }
                     break;
-                case 'github':
-                    openLink(GIT_URL);
-                    break;
                 case 'language':
                     await selectLanguage();
                     break;
@@ -812,34 +806,6 @@
                 case 'color_theme':
                     await selectColorTheme();
                     break;
-                case 'share':
-                    await share({
-                        message: GIT_URL
-                    });
-                    break;
-                case 'review':
-                    openLink(STORE_REVIEW_LINK);
-                    break;
-                case 'sponsor':
-                    switch (item.type) {
-                        case 'librepay':
-                            openLink('https://liberapay.com/farfromrefuge');
-                            break;
-                        case 'patreon':
-                            openLink('https://patreon.com/farfromrefuge');
-                            break;
-
-                        default:
-                            if (__IOS__ && PLAY_STORE_BUILD) {
-                                presentInAppSponsorBottomsheet();
-                            } else {
-                                // Apple wants us to use in-app purchase for donations => taking 30% ...
-                                // so lets just open github and ask for love...
-                                openLink(__IOS__ ? GIT_URL : SPONSOR_URL);
-                            }
-                            break;
-                    }
-                    break;
                 case 'third_party':
                     const ThirdPartySoftwareBottomSheet = (await import('~/components/settings/ThirdPartySoftwareBottomSheet.svelte')).default;
                     showBottomSheet({
@@ -847,58 +813,6 @@
                         view: ThirdPartySoftwareBottomSheet
                     });
                     break;
-                case 'feedback': {
-                    if (SENTRY_ENABLED) {
-                        const view = createView(ScrollView);
-                        const stackLayout = createView(StackLayout, {
-                            padding: 10
-                        });
-                        const commentsTF = createView(TextView, {
-                            hint: lc('comments'),
-                            variant: 'outline',
-                            height: 150,
-                            returnKeyType: 'done'
-                        });
-                        const emailTF = createView(TextField, {
-                            hint: lc('email'),
-                            variant,
-                            autocapitalizationType: 'none',
-                            autocorrect: false,
-                            keyboardType: 'email',
-                            returnKeyType: 'next'
-                        });
-                        const nameTF = createView(TextField, {
-                            hint: lc('name'),
-                            variant,
-                            returnKeyType: 'next'
-                        });
-                        stackLayout.addChild(nameTF);
-                        stackLayout.addChild(emailTF);
-                        stackLayout.addChild(commentsTF);
-                        view.content = stackLayout;
-                        const result = await confirm({
-                            title: lc('send_feedback'),
-                            okButtonText: l('send'),
-                            cancelButtonText: l('cancel'),
-                            view
-                        });
-                        if (result && nameTF.text?.length && commentsTF.text?.length) {
-                            const eventId = Sentry.captureMessage('User Feedback');
-
-                            Sentry.captureUserFeedback({
-                                event_id: eventId,
-                                name: nameTF.text,
-                                email: emailTF.text,
-                                comments: commentsTF.text
-                            });
-                            Sentry.flush();
-                            showSnack({ message: l('feedback_sent') });
-                        }
-                    } else {
-                        openLink(GIT_URL + '/issues');
-                    }
-                    break;
-                }
                 case 'image_processing_settings': {
                     const view = (await import('~/components/widgets/ImageProcessingSettingsBottomSheet.svelte')).default;
                     await showBottomSheet({
@@ -957,7 +871,6 @@
                         showError(errorMessage || error, { showAsSnack: true });
                         const checkboxView = event.object as CheckBox;
                         checkboxView.checked = item.value = false;
-                        // showError(error);
                     }
                 } else {
                     try {
@@ -966,7 +879,6 @@
                     } catch (error) {
                         const checkboxView = event.object as CheckBox;
                         checkboxView.checked = item.value = true;
-                        // showError(error);
                     }
                 }
                 return true;
@@ -990,7 +902,7 @@
                 return true;
             }
             default:
-                return false; // default persistence in SettingsCollectionView
+                return false;
         }
     }
     $: refresh?.();
@@ -1003,7 +915,6 @@
     getLeftIconProps={getIconProps}
     groupRows={true}
     {onCheckBox}
-    onItemLongPress={(item, event) => onLongPress(item.id, event)}
     onItemTap={onTap}
     optionsProvider={getAvailableOptions}
     pageComponent={AppPageRoot}
@@ -1032,51 +943,14 @@
             <appBarSearchField><textfield backgroundColor="transparent" floating={false} fontSize={16} hint={lc('search')} returnKeyType="search" variant="none" /></appBarSearchField>
             <navigationButton {...{ 'android.systemIcon': 'ic_menu_back' }} on:tap={() => goBack()} />
         {/if}
-        <appBarItem icon={appIcon('github')} ios.position="right" text="GitHub" on:tap={() => onTap({ id: 'github' }, null)} />
-        <appBarItem icon={appIcon('share')} ios.position="right" text={lc('share')} on:tap={() => onTap({ id: 'share' }, null)} />
-        <appBarItem icon={appIcon('more')} ios.position="right" menu={optionsMenu} />
     </appBar>
 
     <Template key="header" let:item>
-        <gridlayout columns="*,auto,auto" padding="10 16 0 16" rows="auto,auto">
-            <stacklayout
-                backgroundColor="#ea4bae"
-                borderRadius={10}
-                horizontalAlignment="center"
-                margin="10 16 0 16"
-                orientation="horizontal"
-                padding={10}
-                rippleColor="white"
-                verticalAlignment="center"
-                on:tap={(event) => onTap({ id: 'sponsor' }, event)}>
-                <label color="white" fontFamily={$fonts.mdi} fontSize={26} marginRight={10} text="mdi-heart" verticalAlignment="center" />
-                <label color="white" fontSize={12 * $fontScale} text={item.title} textWrap={true} verticalAlignment="center" />
-            </stacklayout>
-            {#if __ANDROID__}
-                <image
-                    borderRadius={6}
-                    col={1}
-                    height={40}
-                    margin="0 10 0 10"
-                    rippleColor="white"
-                    src="~/assets/images/librepay.png"
-                    verticalAlignment="center"
-                    on:tap={(event) => onTap({ id: 'sponsor', type: 'librepay' }, event)} />
-                <image
-                    borderRadius={6}
-                    col={2}
-                    height={40}
-                    rippleColor="#f96754"
-                    src="~/assets/images/patreon.png"
-                    verticalAlignment="center"
-                    on:tap={(event) => onTap({ id: 'sponsor', type: 'patreon' }, event)} />
-            {/if}
-
-            <stacklayout col={0} colSpan={3} horizontalAlignment="center" marginBottom={0} marginTop={20} row={1} verticalAlignment="center">
-                <image borderRadius={25} height={50} horizontalAlignment="center" src="res://icon" width={50} />
-                <label fontSize={13 * $fontScale} marginTop={4} text={version} on:longPress={(event) => onLongPress('version', event)} />
-            </stacklayout>
-        </gridlayout>
+        <stacklayout horizontalAlignment="center" marginBottom={10} marginTop={16} verticalAlignment="center">
+            <image borderRadius={25} height={56} horizontalAlignment="center" src="res://icon" width={56} />
+            <label fontSize={16 * $fontScale} fontWeight="bold" horizontalAlignment="center" marginTop={8} text={item.title} />
+            <label fontSize={13 * $fontScale} horizontalAlignment="center" marginTop={2} opacity={0.7} text={version} />
+        </stacklayout>
     </Template>
 
     <Template key="ocr_settings" let:item>
