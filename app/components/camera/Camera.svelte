@@ -6,7 +6,7 @@
     import { showMenu } from '@nativescript-community/ui-menu';
     import { showBottomSheet } from '@nativescript-community/ui-bottomsheet/svelte';
     import { confirm } from '@nativescript-community/ui-dialogs';
-    import { AbsoluteLayout, AndroidActivityBackPressedEventData, Application, ApplicationSettings, EventData, Page, Utils, View, knownFolders, path } from '@nativescript/core';
+    import { AbsoluteLayout, AndroidActivityBackPressedEventData, Application, ApplicationSettings, EventData, Page, TouchGestureEventData, Utils, View, knownFolders, path } from '@nativescript/core';
     import { ImageSource } from '@nativescript/core/image-source';
     import { debounce, wrapNativeException } from '@nativescript/core/utils';
     import { showError } from '@shared/utils/showError';
@@ -40,13 +40,12 @@
     import { toSurfaceRotation } from '~/utils/cameraOrientation';
     import { counterRotate } from '~/utils/svelte/actions';
     import { recycleImages } from '~/utils/images';
-    import { confirmGoBack, goToDocumentAfterScan, hideLoading, onBackButton, processCameraImage, requestCameraPermission, showImagePopoverMenu, showLoading, showSettings } from '~/utils/ui';
+    import { confirmGoBack, goToDocumentAfterScan, hideLoading, onBackButton, processCameraImage, quickSaveImagesToDefault, requestCameraPermission, showLoading, showSettings } from '~/utils/ui';
     import { checkAvailableStorage } from '~/utils/utils';
     import { colors, orientationDegrees, shouldListenForSensorOrientation, startOnCam, windowInset } from '~/variables';
 </script>
 
 <script lang="ts">
-    // technique for only specific properties to get updated on store change
     $: ({ colorBackground, colorOnBackground, colorOutlineVariant, colorPrimary } = $colors);
 
     let page: NativeViewElementNode<Page>;
@@ -82,23 +81,111 @@
     const imageExportSettings = getImageExportSettings();
     const compressQuality = imageExportSettings.imageQuality;
     $: ApplicationSettings.setBoolean('batchMode', batchMode);
+
     let autoSaveGallery = ApplicationSettings.getBoolean('autoSaveGallery', false);
-$: ApplicationSettings.setBoolean('autoSaveGallery', autoSaveGallery);
+    $: ApplicationSettings.setBoolean('autoSaveGallery', autoSaveGallery);
 
-function toggleAutoSaveGallery() {
-    autoSaveGallery = !autoSaveGallery;
-    batchMessage = `自動存相簿: ${autoSaveGallery ? lc('on') : lc('off')}`;
-    clearTimeout(batchMessageTimeout);
-    batchMessageTimeout = setTimeout(() => (batchMessage = null), 1500);
-}
+    function toggleAutoSaveGallery() {
+        resetIdleTimer();
+        autoSaveGallery = !autoSaveGallery;
+        batchMessage = `自動存圖: ${autoSaveGallery ? lc('on') : lc('off')}`;
+        clearTimeout(batchMessageTimeout);
+        batchMessageTimeout = setTimeout(() => (batchMessage = null), 1500);
+    }
 
-function setQuickZoom(target: number) {
-    const clamped = clampZoom(target, minZoom, maxZoom, neutralZoom);
-    zoom = clamped;
-    floatZoom = clamped;
-    ApplicationSettings.setNumber('defaultZoom', zoom);
-}
+    // ---- 螢幕恆亮與長時間無操作省電模式（上滑解鎖） ----
+    const IDLE_TIMEOUT_MS = 90000; // 90 秒無操作進入純黑省電模式
+    let powerSavingMode = false;
+    let idleTimer: ReturnType<typeof setTimeout>;
+    let powerTouchStartY: number = null;
+
+    function setKeepScreenOn(enable: boolean) {
+        if (__ANDROID__) {
+            try {
+                const activity = Application.android.foregroundActivity || Application.android.startActivity;
+                if (activity) {
+                    const win = activity.getWindow();
+                    const flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                    if (enable) {
+                        win.addFlags(flag);
+                    } else {
+                        win.clearFlags(flag);
+                    }
+                }
+            } catch (err) {
+                DEV_LOG && console.warn('setKeepScreenOn error', err);
+            }
+        }
+    }
+
+    function clearIdleTimer() {
+        if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+        }
+    }
+
+    function resetIdleTimer() {
+        clearIdleTimer();
+        if (!isVisible || powerSavingMode) {
+            return;
+        }
+        idleTimer = setTimeout(() => {
+            if (isVisible && !takingPicture && !powerSavingMode) {
+                enterPowerSaving();
+            } else if (isVisible && takingPicture) {
+                resetIdleTimer();
+            }
+        }, IDLE_TIMEOUT_MS);
+    }
+
+    function enterPowerSaving() {
+        clearIdleTimer();
+        powerSavingMode = true;
+        torchSuspended = true;
+        setKeepScreenOn(false);
+        stopPreview();
+    }
+
+    function exitPowerSaving() {
+        if (!powerSavingMode) {
+            return;
+        }
+        powerSavingMode = false;
+        torchSuspended = false;
+        setKeepScreenOn(true);
+        startPreview();
+        resetIdleTimer();
+    }
+
+    function onCameraActivity() {
+        if (!powerSavingMode) {
+            resetIdleTimer();
+        }
+    }
+
+    function onPowerOverlayTouch(e: TouchGestureEventData) {
+        if (!powerSavingMode) {
+            return;
+        }
+        const action = e.action;
+        if (action === 'down') {
+            powerTouchStartY = e.getY();
+        } else if (action === 'move' || action === 'up') {
+            if (powerTouchStartY !== null && powerTouchStartY - e.getY() > 50) {
+                powerTouchStartY = null;
+                exitPowerSaving();
+            } else if (action === 'up') {
+                powerTouchStartY = null;
+            }
+        } else if (action === 'cancel') {
+            powerTouchStartY = null;
+        }
+    }
+    // ---------------------------------------------------
+
     async function showDocumentsList() {
+        resetIdleTimer();
         if (startOnCam) {
             if (CARD_APP) {
                 const CardsList = (await import('~/components/list/CardsList.svelte')).default;
@@ -110,10 +197,10 @@ function setQuickZoom(target: number) {
         }
     }
 
-    // the iOS 26 sheets are glass when their content is transparent
     const glassSheet = __IOS__ && Utils.SDK_VERSION >= 26;
 
     async function showCameraSettings() {
+        resetIdleTimer();
         try {
             const addedProps: any = __ANDROID__
                 ? {
@@ -131,7 +218,6 @@ function setQuickZoom(target: number) {
                 grabber: true,
                 largestUndimmedDetentIndex: 0,
                 transparent: glassSheet,
-                // dark glass over the camera
                 userInterfaceStyle: glassSheet ? 'dark' : undefined,
                 props: {
                     glass: glassSheet,
@@ -157,7 +243,6 @@ function setQuickZoom(target: number) {
                 const compressFormat = ApplicationSettings.getString(SETTINGS_IMAGE_EXPORT_FORMAT, IMG_FORMAT) as 'png' | 'jpeg' | 'jpg';
                 tempImagePath = path.join(knownFolders.temp().path, `capture_${Date.now()}.${compressFormat}`);
                 await imageSource.saveToFileAsync(tempImagePath, compressFormat, compressQuality);
-                //clear memory as soon as possible
                 recycleImages(imageSource);
                 imageSource = null;
             }
@@ -167,8 +252,14 @@ function setQuickZoom(target: number) {
                 imagePath: tempImagePath,
                 fileName: `cropedBitmap_${Date.now()}_${pagesToAdd.length}.${IMG_FORMAT}`,
                 autoScan,
-                onBeforeModalImport: () => (torchSuspended = true),
-                onAfterModalImport: () => (torchSuspended = false),
+                onBeforeModalImport: () => {
+                    torchSuspended = true;
+                    clearIdleTimer();
+                },
+                onAfterModalImport: () => {
+                    torchSuspended = false;
+                    resetIdleTimer();
+                },
                 pagesToAdd
             });
         } finally {
@@ -179,7 +270,6 @@ function setQuickZoom(target: number) {
         }
     }
 
-    // the napi runtime does not call the Kotlin setter on property assignment (reads work)
     function setNativeProperty(target, name: string, value) {
         if (__ANDROID__) {
             target[`set${name.charAt(0).toUpperCase()}${name.slice(1)}`](value);
@@ -195,13 +285,14 @@ function setQuickZoom(target: number) {
     }
     const CAPTURE_TIMEOUT = 10000;
     async function takePicture(autoScan = false) {
+        resetIdleTimer();
         let captureTimer: ReturnType<typeof setTimeout>;
         try {
             DEV_LOG && console.log('takePicture', takingPicture, cameraOpened);
-            if (takingPicture || !cameraOpened) {
+            if (takingPicture || !cameraOpened || powerSavingMode) {
                 return;
             }
-            if (!checkAvailableStorage(49999872 /* ~47 MB */)) {
+            if (!checkAvailableStorage(49999872)) {
                 throw new SilentError(lc('not_enough_space'));
             }
             takingPicture = true;
@@ -211,9 +302,6 @@ function setQuickZoom(target: number) {
             DEV_LOG && console.log('takePicture', autoScan, actualFlashMode, pictureSize);
             const start = Date.now();
             await showLoading(lc('capturing'));
-            // on Android we the capture will directly save the image to a temp directory
-            // but thus maxWidth / maxHeight is ignored
-            // the native capture can never call back: without a timeout the loading dialog stays up forever
             const captureFormat = ApplicationSettings.getString(SETTINGS_IMAGE_EXPORT_FORMAT, IMG_FORMAT) || 'jpg';
             const { image } = await Promise.race([
                 cameraView.nativeView.takePicture({
@@ -222,10 +310,7 @@ function setQuickZoom(target: number) {
                     storageLocation: 'file:' + knownFolders.temp().path,
                     fileName: `capture_${Date.now()}.${captureFormat}`,
                     flashMode: actualFlashMode,
-                    // the screen is locked in portrait: the capture must follow the device
                     targetRotation: __ANDROID__ ? toSurfaceRotation($orientationDegrees) : undefined
-                    // maxWidth: 10500,
-                    // maxHeight: 10500
                 }),
                 new Promise<never>((_resolve, reject) => {
                     captureTimer = setTimeout(() => reject(new Error(lc('capture_timeout'))), CAPTURE_TIMEOUT);
@@ -238,7 +323,6 @@ function setQuickZoom(target: number) {
                     return closeModal(didAdd);
                 }
                 if (batchMode) {
-                    // processCameraImage pushed the page: notify
                     pagesToAdd = pagesToAdd;
                 } else {
                     await saveCurrentDocument();
@@ -246,33 +330,33 @@ function setQuickZoom(target: number) {
             }
             DEV_LOG && console.log('takePicture done', didAdd);
         } catch (err) {
-            // the error alert must not be presented while the loading dialog is still up, or iOS leaves a stuck dialog
             await hideLoading();
-            // we can get a native error here
             const error = wrapNativeException(err);
             if (__ANDROID__ && /(closed|submit|failed)/.test(error.message)) {
                 DEV_LOG && console.warn('ignored error', error);
-                // ignore camera closed errors as they can happen whil app is going to background
             } else {
                 showError(error);
             }
         } finally {
             takingPicture = false;
-            if (autoScanHandler) {
+            if (autoScanHandler && !powerSavingMode) {
                 setAutoScanEnabled(true);
             }
             if (!previewStarted) {
                 stopPreview(true);
             }
             hideLoading();
+            resetIdleTimer();
         }
     }
 
     $: actualFlashMode = torchEnabled && !torchSuspended ? 4 : flashMode;
     function switchTorch() {
+        resetIdleTimer();
         torchEnabled = !torchEnabled;
     }
     function toggleCamera() {
+        resetIdleTimer();
         cameraView.nativeView.toggleCamera();
     }
 
@@ -288,6 +372,8 @@ function setQuickZoom(target: number) {
     });
     onDestroy(() => {
         $shouldListenForSensorOrientation = false;
+        clearIdleTimer();
+        setKeepScreenOn(false);
         document = null;
         if (autoScanHandler) {
             setNativeProperty(autoScanHandler, 'enabled', false);
@@ -308,6 +394,8 @@ function setQuickZoom(target: number) {
     function onNavigatedTo() {
         DEV_LOG && console.log('Camera', 'onNavigatedTo');
         isVisible = true;
+        powerSavingMode = false;
+        setKeepScreenOn(true);
         (async () => {
             try {
                 await startPreview();
@@ -316,15 +404,16 @@ function setQuickZoom(target: number) {
                 console.error(error, error.stack);
             }
             torchSuspended = false;
+            resetIdleTimer();
         })();
     }
     function onNavigatedFrom() {
         DEV_LOG && console.log('Camera', 'onNavigatedFrom');
         isVisible = false;
+        clearIdleTimer();
+        setKeepScreenOn(false);
         torchSuspended = true;
         if (!startOnCam && document) {
-            // we need to clear the current document which was not saved
-            //especially memory images
             document.removeFromDisk();
             document = null;
         }
@@ -361,12 +450,16 @@ function setQuickZoom(target: number) {
 
     function onBackground() {
         DEV_LOG && console.log('[Camera]', 'onBackground', !!cameraView);
+        clearIdleTimer();
+        setKeepScreenOn(false);
         stopPreview();
     }
     function onForeground() {
         DEV_LOG && console.log('[Camera]', 'onForeground', !!cameraView);
-        if (isVisible) {
+        if (isVisible && !powerSavingMode) {
+            setKeepScreenOn(true);
             startPreview();
+            resetIdleTimer();
         }
     }
     let saveCalled = false;
@@ -380,33 +473,30 @@ function setQuickZoom(target: number) {
         try {
             DEV_LOG && console.log('saveCurrentDocument', newDocument, !!theDocument);
             const addedCount = Math.max(1, pagesToAdd.length);
-         if (!theDocument) {
-             theDocument = document = await OCRDocument.createDocument(pagesToAdd, folder);
-             DEV_LOG && console.log('saveCurrentDocument document created', newDocument, !!theDocument);
-             if (autoSaveGallery && theDocument?.pages?.length) {
-                 const newlyAdded = theDocument.pages.slice(-addedCount).map((p) => ({ page: p, document: theDocument }));
-                 await showImagePopoverMenu(newlyAdded, null, { action: 'save_gallery' }).catch(showError);
-             }
-             if (startOnCam) {
-                 await goToDocumentAfterScan(theDocument);
-             } else {
-                 // we should already be in edit so closing should go back there
-             }
-         } else {
-             await theDocument.addPages(pagesToAdd);
-             await theDocument.save({}, false);
-             if (autoSaveGallery && theDocument?.pages?.length) {
-                 const newlyAdded = theDocument.pages.slice(-addedCount).map((p) => ({ page: p, document: theDocument }));
-                 await showImagePopoverMenu(newlyAdded, null, { action: 'save_gallery' }).catch(showError);
-             }
-         }
+            if (!theDocument) {
+                theDocument = document = await OCRDocument.createDocument(pagesToAdd, folder);
+                DEV_LOG && console.log('saveCurrentDocument document created', newDocument, !!theDocument);
+                if (autoSaveGallery && theDocument?.pages?.length) {
+                    const newlyAdded = theDocument.pages.slice(-addedCount).map((p) => ({ page: p, document: theDocument }));
+                    await quickSaveImagesToDefault(newlyAdded).catch(showError);
+                }
+                if (startOnCam) {
+                    await goToDocumentAfterScan(theDocument);
+                }
+            } else {
+                await theDocument.addPages(pagesToAdd);
+                await theDocument.save({}, false);
+                if (autoSaveGallery && theDocument?.pages?.length) {
+                    const newlyAdded = theDocument.pages.slice(-addedCount).map((p) => ({ page: p, document: theDocument }));
+                    await quickSaveImagesToDefault(newlyAdded).catch(showError);
+                }
+            }
             DEV_LOG && console.log('saveCurrentDocument done ', startOnCam, newDocument, !!theDocument);
             if (theDocument) {
                 if (!startOnCam) {
                     DEV_LOG && console.log('closing cameral modal ', !!theDocument);
                     closeModal(theDocument);
                 } else {
-                    // clear
                     pagesToAdd = [];
                     document = null;
                     saveCalled = false;
@@ -431,6 +521,11 @@ function setQuickZoom(target: number) {
 
     const onAndroidBackButton = (data: AndroidActivityBackPressedEventData) =>
         onBackButton(page?.nativeView, () => {
+            if (powerSavingMode) {
+                data.cancel = true;
+                exitPowerSaving();
+                return;
+            }
             if (!startOnCam && takingPicture) {
                 data.cancel = true;
             } else if (pagesToAdd.length > 0) {
@@ -463,6 +558,7 @@ function setQuickZoom(target: number) {
         });
     }
     function focusCamera(e) {
+        resetIdleTimer();
         try {
             const x = e.getX();
             const y = e.getY();
@@ -476,7 +572,7 @@ function setQuickZoom(target: number) {
     }
     const onZoom = debounce(
         function onZoom(event) {
-            // the native pinch handler reports the uncoerced ratio
+            resetIdleTimer();
             zoom = clampZoom(event.zoom, minZoom, maxZoom, neutralZoom);
             ApplicationSettings.setNumber('defaultZoom', zoom);
             floatZoom = zoom;
@@ -493,12 +589,47 @@ function setQuickZoom(target: number) {
         { leading: true }
     );
     let floatZoom = zoom;
-    // star columns are integers: the thumb lands at zoomThumbStars / ZOOM_THUMB_STEPS of the free width
     const ZOOM_THUMB_STEPS = 1000;
     $: zoomThumbStars = Math.round((zoomToPercent(floatZoom, minZoom, maxZoom) / ZOOM_SLIDER_STEPS) * ZOOM_THUMB_STEPS);
+
+    // 計算滑動條上的三個鏡頭切換點位置
+    $: lensPoints = (() => {
+        if (!(maxZoom > minZoom)) return [];
+        const points: { value: number; label: string; star: number }[] = [];
+        const addPoint = (val: number) => {
+            const clamped = clampZoom(val, minZoom, maxZoom, neutralZoom);
+            if (points.some((p) => Math.abs(p.value - clamped) < 0.12)) return;
+            const pct = zoomToPercent(clamped, minZoom, maxZoom);
+            const star = Math.max(1, Math.min(999, Math.round((pct / ZOOM_SLIDER_STEPS) * 1000)));
+            const rounded = Math.round(clamped * 10) / 10;
+            const label = Math.abs(rounded - Math.round(rounded)) < 0.05 ? `${Math.round(rounded)}x` : `${rounded}x`;
+            points.push({ value: clamped, label, star });
+        };
+        addPoint(minZoom < 0.9 ? minZoom : neutralZoom);
+        if (minZoom < 0.9) {
+            addPoint(neutralZoom);
+        } else if (maxZoom >= 2.0) {
+            addPoint(2.0);
+        }
+        if (maxZoom >= 2.8) {
+            addPoint(3.0);
+        } else if (maxZoom >= 1.5) {
+            addPoint(Math.round(maxZoom * 10) / 10);
+        }
+        return points;
+    })();
+
+    function jumpToZoom(target: number) {
+        resetIdleTimer();
+        const clamped = clampZoom(target, minZoom, maxZoom, neutralZoom);
+        zoom = clamped;
+        floatZoom = clamped;
+        ApplicationSettings.setNumber('defaultZoom', zoom);
+    }
+
     function onZoomValue(e) {
+        resetIdleTimer();
         const value = percentToZoom(e.value, minZoom, maxZoom, neutralZoom);
-        // the slider also notifies on programmatic value changes
         if (Math.abs(value - zoom) < 1e-3) {
             return;
         }
@@ -517,8 +648,7 @@ function setQuickZoom(target: number) {
         if (value) {
             const newAutoScanHandler = createAutoScanHandler(nCropView, (result) => {
                 DEV_LOG && console.log('onAutoScan', result);
-                // TODO: safeguard though should never happen
-                if (!saveCalled && cameraOpened && previewStarted && cameraView?.nativeView && autoScanHandler && autoScanHandler.enabled) {
+                if (!saveCalled && !powerSavingMode && cameraOpened && previewStarted && cameraView?.nativeView && autoScanHandler && autoScanHandler.enabled) {
                     takePicture(true);
                 }
             });
@@ -537,6 +667,7 @@ function setQuickZoom(target: number) {
         }
     }
     function toggleAutoScan(apply = true) {
+        resetIdleTimer();
         if (!cropEnabled) {
             return;
         }
@@ -598,7 +729,6 @@ function setQuickZoom(target: number) {
         }
     }
 
-    // translucent glass on iOS, plain white icons over the preview on Android
     const overlayButtonVariant = __IOS__ ? 'clearGlass' : 'text';
     const activeButtonVariant = __IOS__ ? 'prominentGlass' : 'contained';
     const FLASH_ICON_IDS = ['flash_off', 'flash_on', 'flash_auto'];
@@ -606,6 +736,7 @@ function setQuickZoom(target: number) {
     let batchMessage: string = null;
     let batchMessageTimeout: ReturnType<typeof setTimeout>;
     function toggleBatchMode() {
+        resetIdleTimer();
         batchMode = !batchMode;
         batchMessage = `${lc('batch_mode')}: ${batchMode ? lc('on') : lc('off')}`;
         clearTimeout(batchMessageTimeout);
@@ -613,6 +744,7 @@ function setQuickZoom(target: number) {
     }
 
     function showFlashMenu(event: EventData) {
+        resetIdleTimer();
         const flashTitles = [lc('off'), lc('on'), lc('auto')];
         showMenu({
             anchor: event.object instanceof View ? event.object : null,
@@ -625,6 +757,7 @@ function setQuickZoom(target: number) {
     }
 
     function showMoreMenu(event: EventData) {
+        resetIdleTimer();
         showMenu({
             anchor: event.object instanceof View ? event.object : null,
             items: [
@@ -668,7 +801,6 @@ function setQuickZoom(target: number) {
             minZoom = cameraView.nativeView.minZoom;
             maxZoom = Math.min(cameraView.nativeView.maxZoom, 16);
             if (!PRODUCTION && maxZoom === minZoom) {
-                // emulators report no zoom range: fake one to see the slider
                 maxZoom = minZoom * 8;
             }
             neutralZoom = clampZoom(cameraView.nativeView.neutralZoom, minZoom, maxZoom, minZoom);
@@ -676,26 +808,34 @@ function setQuickZoom(target: number) {
             floatZoom = zoom;
             DEV_LOG && console.log('onCameraOpen', minZoom, maxZoom, zoom);
             if (__ANDROID__) {
-             const allSizes = cameraView.nativeView.getAllAvailablePictureSizes() || [];
-             const pickHighest43 = (sizes: { pictureSize: string; aspectRatio: string }[]) => {
-                 if (!sizes.length) return null;
-                 const parsePixels = (ps: string) => {
-                     const parts = ps?.split('x').map(Number);
-                     return parts?.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) ? { w: parts[0], h: parts[1], px: parts[0] * parts[1] } : { w: 0, h: 0, px: 0 };
-                 };
-                 const fourThree = sizes.filter((s) => {
-                     if (s.aspectRatio === '4:3') return true;
-                     const { w, h } = parsePixels(s.pictureSize);
-                     return h > 0 && Math.abs(w / h - 4 / 3) < 0.05;
-                 });
-                 const pool = fourThree.length ? fourThree : sizes;
-                 return pool.reduce((best, cur) => (parsePixels(cur.pictureSize).px > parsePixels(best.pictureSize).px ? cur : best), pool[0]);
-             };
-             const resolution = ApplicationSettings.getBoolean(SETTINGS_CAMERA_USER_DEFINED_RESOLUTION, false)
-                 ? cameraView.nativeView.getCurrentResolutionInfo()
-                 : pickHighest43(allSizes);
+                const allSizes = cameraView.nativeView.getAllAvailablePictureSizes() || [];
+                const pickHighest43 = (sizes: { pictureSize: string; aspectRatio: string }[]) => {
+                    if (!sizes.length) return null;
+                    const parsePixels = (ps: string) => {
+                        const parts = ps?.split('x').map(Number);
+                        return parts?.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) ? { w: parts[0], h: parts[1], px: parts[0] * parts[1] } : { w: 0, h: 0, px: 0 };
+                    };
+                    const fourThree = sizes.filter((s) => {
+                        if (s.aspectRatio === '4:3') return true;
+                        const { w, h } = parsePixels(s.pictureSize);
+                        return h > 0 && Math.abs(w / h - 4 / 3) < 0.05;
+                    });
+                    const pool = fourThree.length ? fourThree : sizes;
+                    return pool.reduce((best, cur) => (parsePixels(cur.pictureSize).px > parsePixels(best.pictureSize).px ? cur : best), pool[0]);
+                };
+                const resolution = ApplicationSettings.getBoolean(SETTINGS_CAMERA_USER_DEFINED_RESOLUTION, false)
+                    ? cameraView.nativeView.getCurrentResolutionInfo()
+                    : pickHighest43(allSizes);
+                if (resolution) {
+                    cameraOptionsStore.update((state) => {
+                        state['aspectRatio'] = resolution.aspectRatio;
+                        state['pictureSize'] = resolution.pictureSize;
+                        return state;
+                    });
+                }
             }
             cameraOpened = true;
+            resetIdleTimer();
         } catch (error) {
             showError(error);
         }
@@ -703,7 +843,6 @@ function setQuickZoom(target: number) {
     function onCameraHolderLoaded() {
         DEV_LOG && console.log('Camera', 'onCameraHolderLoaded');
         if (__IOS__) {
-            // the screen is locked in portrait: the stream must not turn with the device
             cameraView.nativeView.nativeViewProtected.automaticallyUpdatesDeviceOrientation = false;
         }
         applyProcessor();
@@ -711,7 +850,7 @@ function setQuickZoom(target: number) {
 </script>
 
 <page bind:this={page} id="camera" actionBarHidden={true} screenOrientation="portrait" statusBarStyle="dark" on:navigatedTo={onNavigatedTo} on:navigatedFrom={onNavigatedFrom}>
-    <gridlayout class="pageContent" backgroundColor="black" rows="auto,*,auto">
+    <gridlayout class="pageContent" backgroundColor="black" rows="auto,*,auto" on:touch={onCameraActivity}>
         <absolutelayout rowSpan={viewsize === 'full' ? 3 : 2} on:loaded={onCameraHolderLoaded}>
             <cameraView
                 bind:this={cameraView}
@@ -751,16 +890,16 @@ function setQuickZoom(target: number) {
             {/if}
             <stacklayout col={2} orientation="horizontal">
                 <uibutton
-                 class="overlayIconButton"
-                 accessibilityLabel="自動存相簿"
-                 color="white"
-                 height={44}
-                 margin={4}
-                 variant={autoSaveGallery ? activeButtonVariant : overlayButtonVariant}
-                 width={44}
-                 {...{ src: appIcon('save_gallery') }}
-                 on:tap={toggleAutoSaveGallery}
-                 use:counterRotate />
+                    class="overlayIconButton"
+                    accessibilityLabel="自動存圖"
+                    color="white"
+                    height={44}
+                    margin={4}
+                    variant={autoSaveGallery ? activeButtonVariant : overlayButtonVariant}
+                    width={44}
+                    {...{ src: appIcon('save_gallery') }}
+                    on:tap={toggleAutoSaveGallery}
+                    use:counterRotate />
                 <uibutton
                     class="overlayIconButton"
                     accessibilityLabel={lc('flash_mode')}
@@ -798,58 +937,70 @@ function setQuickZoom(target: number) {
             </stacklayout>
         </gridlayout>
 
-        <stacklayout
-         horizontalAlignment="center"
-         marginBottom={50}
-         orientation="horizontal"
-         row={1}
-         verticalAlignment="bottom"
-         visibility={maxZoom > 1.5 ? 'visible' : 'collapsed'}>
-         {#each [1, 2, 3].filter((z) => z >= minZoom && z <= maxZoom) as z}
-             <label
-                 backgroundColor={Math.abs(floatZoom - z) < 0.25 ? colorPrimary : '#88000000'}
-                 borderRadius={14}
-                 color="white"
-                 fontSize={12}
-                 fontWeight="bold"
-                 margin="0 4"
-                 padding="4 10"
-                 text={`${z}x`}
-                 on:tap={() => setQuickZoom(z)}
-                 use:counterRotate />
-         {/each}
-     </stacklayout>
+        <!-- 變焦滑動條 + 軌道上的三顆鏡頭切換點 -->
         <gridlayout
-            columns="{zoomThumbStars}*,40,{ZOOM_THUMB_STEPS - zoomThumbStars}*"
             horizontalAlignment="center"
             marginBottom={5}
             row={1}
+            rows="auto,auto"
             verticalAlignment="bottom"
             visibility={(maxZoom !== 1 || minZoom !== 1) && maxZoom !== minZoom ? 'visible' : 'collapsed'}
-            width="70%">
-            <slider
-                colSpan={3}
-                maxValue={ZOOM_SLIDER_STEPS}
-                minValue={0}
-                thumbColor="transparent"
-                trackBackgroundColor={colorBackground}
-                value={zoomToPercent(zoom, minZoom, maxZoom)}
-                on:valueChange={onZoomValue} />
-            <label
-                backgroundColor={colorBackground}
-                borderColor={colorOutlineVariant}
-                borderRadius={20}
-                borderWidth={1}
-                col={1}
-                color={colorOnBackground}
-                fontSize={13}
-                height={40}
-                isUserInteractionEnabled={false}
-                text={Math.round(floatZoom * 10) / 10 + 'x'}
-                textAlignment="center"
-                verticalTextAlignment="center"
-                width={40}
-                use:counterRotate />
+            width="76%">
+            <gridlayout columns="{zoomThumbStars}*,40,{ZOOM_THUMB_STEPS - zoomThumbStars}*" row={0}>
+                <slider
+                    colSpan={3}
+                    maxValue={ZOOM_SLIDER_STEPS}
+                    minValue={0}
+                    thumbColor="transparent"
+                    trackBackgroundColor={colorBackground}
+                    value={zoomToPercent(zoom, minZoom, maxZoom)}
+                    on:valueChange={onZoomValue} />
+                {#each lensPoints as lp (lp.label)}
+                    <gridlayout colSpan={3} columns="{lp.star}*,10,{1000 - lp.star}*" isUserInteractionEnabled={false} marginLeft={14} marginRight={14} verticalAlignment="center">
+                        <label
+                            backgroundColor={Math.abs(floatZoom - lp.value) < 0.15 ? colorPrimary : 'white'}
+                            borderColor="#88000000"
+                            borderRadius={5}
+                            borderWidth={1}
+                            col={1}
+                            height={10}
+                            width={10} />
+                    </gridlayout>
+                {/each}
+                <label
+                    backgroundColor={colorBackground}
+                    borderColor={colorOutlineVariant}
+                    borderRadius={20}
+                    borderWidth={1}
+                    col={1}
+                    color={colorOnBackground}
+                    fontSize={13}
+                    height={40}
+                    isUserInteractionEnabled={false}
+                    text={Math.round(floatZoom * 10) / 10 + 'x'}
+                    textAlignment="center"
+                    verticalTextAlignment="center"
+                    width={40}
+                    use:counterRotate />
+            </gridlayout>
+            <gridlayout marginLeft={8} marginRight={8} marginTop={2} row={1}>
+                {#each lensPoints as lp (lp.label)}
+                    <gridlayout columns="{lp.star}*,auto,{1000 - lp.star}*">
+                        <label
+                            backgroundColor={Math.abs(floatZoom - lp.value) < 0.15 ? colorPrimary : '#99000000'}
+                            borderRadius={10}
+                            col={1}
+                            color="white"
+                            fontSize={11}
+                            fontWeight="bold"
+                            padding="2 7"
+                            text={lp.label}
+                            textAlignment="center"
+                            on:tap={() => jumpToZoom(lp.value)}
+                            use:counterRotate />
+                    </gridlayout>
+                {/each}
+            </gridlayout>
         </gridlayout>
 
         <label
@@ -859,7 +1010,7 @@ function setQuickZoom(target: number) {
             fontSize={14}
             horizontalAlignment="center"
             isUserInteractionEnabled={false}
-            marginBottom={60}
+            marginBottom={72}
             padding="6 14"
             row={1}
             text={batchMessage}
@@ -936,6 +1087,19 @@ function setQuickZoom(target: number) {
                 {...{ src: appIcon('check') }}
                 on:tap={() => saveCurrentDocument()}
                 use:counterRotate />
+        </gridlayout>
+
+        <!-- 久未操作純黑省電遮罩（上滑解鎖） -->
+        <gridlayout
+            backgroundColor="#000000"
+            rowSpan={3}
+            visibility={powerSavingMode ? 'visible' : 'collapsed'}
+            on:touch={onPowerOverlayTouch}>
+            <stacklayout horizontalAlignment="center" isUserInteractionEnabled={false} verticalAlignment="center">
+                <label color="#666666" fontSize={36} horizontalAlignment="center" text="▲" />
+                <label color="#888888" fontSize={18} fontWeight="bold" horizontalAlignment="center" marginTop={12} text="螢幕省電模式中" />
+                <label color="#666666" fontSize={14} horizontalAlignment="center" marginTop={6} text="向上滑動螢幕解鎖繼續掃描" />
+            </stacklayout>
         </gridlayout>
     </gridlayout>
 </page>
