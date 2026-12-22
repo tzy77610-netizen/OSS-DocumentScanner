@@ -136,7 +136,6 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                     }
                 });
                 return acc;
-                // return testStr.endsWith(PDF_EXT) ? [[...p, e], f] : [p, [...f, e]];
             },
             Promise.resolve([[], [], []] as [string[], string[], string[]])
         );
@@ -147,14 +146,12 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
             await importPKPassFromUris({ uris: pkpasses, canGoToView: true });
             return;
         }
-        // First we check/ask the user if he wants to import PDF pages or images
         let pdfImportsImages = ApplicationSettings.getString(SETTINGS_IMPORT_PDF_IMAGES, PDF_IMPORT_IMAGES) as PDFImportImages;
         if (pdf.length > 0 && pdfImportsImages === PDFImportImages.ask) {
             const options = new ObservableArray([
                 { group: 'pdf', name: lc('pdf_one_image_per_page'), data: PDFImportImages.never, type: 'checkbox', boxType: 'circle', value: true },
                 { group: 'pdf', name: lc('pdf_one_image_per_pdf_image'), data: PDFImportImages.always, type: 'checkbox', boxType: 'circle', value: false }
             ]);
-            // const component = (await import('@shared/components/OptionSelect.svelte')).default;
             const result = await showConfirmOptionSelect<PDFImportImages>(
                 {
                     height: Math.min(options.length * 100, 400),
@@ -163,14 +160,14 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                     fontWeight: 'normal',
                     selectedIndex: 0,
                     options,
-                    onCheckBox: () => {} // we dont want to close on checkbox which is the default
+                    onCheckBox: () => {}
                 },
                 {
                     title: lc('import_pdf_images'),
                     message: lc('import_pdf_images_desc'),
                     okButtonText: lc('always'),
                     cancelButtonText: lc('just_once'),
-                    iosForceClosePresentedViewController: true // force close current loading dialog, we ll show it again after
+                    iosForceClosePresentedViewController: true
                 }
             );
             pdfImportsImages = result.data;
@@ -178,15 +175,12 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                 ApplicationSettings.setString(SETTINGS_IMPORT_PDF_IMAGES, pdfImportsImages);
             }
             if (__IOS__) {
-                //we forced close current loading dialog,let s show it again after
                 await showLoading(lc('computing'));
             }
             DEV_LOG && console.log('showPromptOptionSelect done', result);
         }
         const imageExportSettings = getImageExportSettings();
 
-        // now we process PDF files
-        // We do it in batch of 5 to prevent memory issues
         const pdfImages = await doInBatch(
             pdf,
             (pdfPath: string) =>
@@ -197,7 +191,7 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
 
                         const pdfImages = await importPdfToTempImages(pdfPath, {
                             importPDFImages: pdfImportsImages === PDFImportImages.always,
-                            compressFormat: 'png', // in case images are with transparent background we need to use png
+                            compressFormat: 'png',
                             compressQuality: imageExportSettings.imageQuality
                         });
                         DEV_LOG && console.log('importFromPdf done ', pdfPath, pdfImages, Date.now() - start, 'ms');
@@ -208,8 +202,6 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                 })
         );
 
-        // now we process all image files
-        // We do it in batch of 5 to prevent memory issues
         items = await doInBatch(
             images.concat(pdfImages.flat()),
             (sourceImagePath: string) =>
@@ -221,12 +213,10 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                         DEV_LOG && console.log('importFromImage', sourceImagePath, JSON.stringify(imageSize), Date.now() - start, 'ms');
 
                         const imageRotation = imageSize.rotation;
-                        // TODO: detect JSON and QRCode in one go
                         DEV_LOG && console.log('[importAndScanImageFromUris] getJSONDocumentCornersFromFile', sourceImagePath, resizeThreshold);
                         const quads = cropEnabled ? await getJSONDocumentCornersFromFile(sourceImagePath, { resizeThreshold, areaScaleMinFactor }) : undefined;
                         let qrcode;
                         if (CARD_APP) {
-                            // try to get the qrcode to show it in the import screen
                             qrcode = await detectQRCodeFromFile(sourceImagePath, { resizeThreshold: QRCODE_RESIZE_THRESHOLD });
                         }
                         if (cropEnabled && quads.length === 0) {
@@ -301,7 +291,6 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                                         const compressFormat = item.imagePath.toLowerCase().endsWith('.png') ? 'png' : imageExportSettings.imageFormat;
                                         images.push(
                                             ...(await cropDocumentFromFile(item.imagePath, item.quads, {
-                                                // rotation: item.imageRotation,
                                                 transforms,
                                                 fileName: `cropedBitmap_${index}.${compressFormat}`,
                                                 saveInFolder: knownFolders.temp().path,
@@ -309,7 +298,6 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                                                 compressQuality: imageExportSettings.imageQuality
                                             }))
                                         );
-                                        // we generate
                                     } else {
                                         images.push({ imagePath: item.imagePath, width: item.imageWidth, height: item.imageHeight });
                                     }
@@ -363,7 +351,6 @@ export async function importAndScanImageOrPdfFromUris({ canGoToView = true, docu
                                                 sourceImageWidth: item.imageWidth,
                                                 sourceImageHeight: item.imageHeight,
                                                 sourceImageRotation: item.imageRotation,
-                                                // rotation: item.imageRotation,
                                                 ...(CARD_APP
                                                     ? {
                                                           qrcode,
@@ -423,7 +410,6 @@ export async function importAndScanImage({
     await request(__IOS__ ? { storage: {}, photo: {} } : { storage: {} });
     try {
         if (__ANDROID__) {
-            // on android a background event will trigger while picking a file
             securityService.ignoreNextValidation();
         }
         let selection: string[];
@@ -431,7 +417,7 @@ export async function importAndScanImage({
             try {
                 const data = await createImagePicker({
                     mediaType: 1,
-                    mode: 'multiple' // use "multiple" for multiple selection
+                    mode: 'multiple'
                 }).present();
                 selection = data.map((d) => d.path);
             } catch (error) {
@@ -440,7 +426,6 @@ export async function importAndScanImage({
         } else {
             selection = (
                 await openFilePicker({
-                    // we need */* or we cant pick up .espass as it is not a known andorid mimetype
                     mimeTypes: ['image/*', 'application/pdf'].concat(CARD_APP ? ['application/vnd.apple.pkpass', 'application/vnd.espass-espass', '*/*'] : []),
                     documentTypes: __IOS__
                         ? [UTTypeImage.identifier, UTTypePDF.identifier].concat(
@@ -451,7 +436,7 @@ export async function importAndScanImage({
                     pickerMode: 0,
                     forceSAF: true
                 })
-            )?.files // not sure why we need to add file:// to pdf files on android < 12 but we get an error otherwise
+            )?.files
                 .map((s) => (__ANDROID__ && !s.startsWith('file://') && !s.startsWith(ANDROID_CONTENT) && s.endsWith(PDF_EXT) ? 'file://' + s : s));
         }
 
@@ -473,9 +458,6 @@ export async function showConfirmOptionSelect<T>(props?: ComponentProps<OptionSe
             onClose: (result) => {
                 view.bindingContext.closeCallback(result);
             },
-            // onCheckBox(item, value, e) {
-            // view.bindingContext.closeCallback(item);
-            // },
             trackingScrollView: 'collectionView',
             ...props
         }) as ComponentInstanceInfo<GridLayout, OptionSelect__SvelteComponent_>;
@@ -531,7 +513,6 @@ export async function showPopoverMenu<T = any>({
             onClose: async (item) => {
                 if (closeOnClose) {
                     if (__IOS__) {
-                        // on iOS we need to wait or if onClose shows an alert dialog it wont work
                         await closePopover();
                     } else {
                         closePopover();
@@ -563,7 +544,6 @@ export async function showSettings(props?) {
     }
 }
 
-/** the options of an export to PDF, asked in a sheet: the folder, the file name (a single document), the quality of the images and an optional password */
 export async function askPDFExportOptions({ filename, folder, showFilename }: { filename?: string; folder: string; showFilename: boolean }) {
     const view = (await import('~/components/common/ExportPDFOptionsSheet.svelte')).default;
     const defaultOptions = getPDFDefaultExportOptions();
@@ -588,20 +568,10 @@ export async function showPDFPopoverMenu({
     documents: OCRDocument[];
     anchor?;
     popoverOptions?: Partial<PopoverOptions>;
-    /** runs this action of the popover (an id of its options) without showing it: the actions of the export menu */
     action?: string;
 }) {
     let exportDirectory: string;
-
-    // on IOS we dont persist the export folder
-    // if (__IOS__) {
-    //     const bookmark = NSUserDefaults.standardUserDefaults.objectForKey('pdf_export_directory');
-    //     const stale = new interop.Reference(false);
-    //     const resolvedURL = NSURL.URLByResolvingBookmarkDataOptionsRelativeToURLBookmarkDataIsStaleError(bookmark, NSURLBookmarkResolutionOptions.WithSecurityScope, null, stale);
-    //     exportDirectory =
-    // } else {
     exportDirectory = ApplicationSettings.getString('pdf_export_directory', DEFAULT_EXPORT_DIRECTORY);
-    // }
     let exportDirectoryName = exportDirectory;
     function updateDirectoryName() {
         exportDirectoryName = exportDirectory ? getDirectoryName(exportDirectory) : lc('please_choose_export_folder');
@@ -617,7 +587,6 @@ export async function showPDFPopoverMenu({
         if (result?.folders?.length) {
             exportDirectory = result.folders[0];
             DEV_LOG && console.log('set_export_directory', exportDirectory);
-            // ApplicationSettings.setString('pdf_export_directory', exportDirectory);
             if (__IOS__) {
                 const bookmark = NSURL.fileURLWithPathIsDirectory(result.folders[0], true).bookmarkDataWithOptionsIncludingResourceValuesForKeysRelativeToURLError(
                     NSURLBookmarkCreationOptions.WithSecurityScope,
@@ -653,10 +622,6 @@ export async function showPDFPopoverMenu({
         vertPos: VerticalPosition.BELOW,
         props: {
             width: 250,
-            // rows: 'auto',
-            // rowHeight: null,
-            // height: null,
-            // autoSizeListItem: true,
             onRightIconTap: (item, event) => {
                 try {
                     switch (item.id) {
@@ -807,7 +772,6 @@ export async function showPDFPopoverMenu({
                                         documents.length,
                                         documents.map((d) => d.name)
                                     );
-                                // we do it in sequence as it mixes documents in parallel on Android. Could be a itextpdf issue
                                 for (let index = 0; index < documents.length; index++) {
                                     const doc = documents[index];
                                     const filename = getFileNameForDocument(doc) + PDF_EXT;
@@ -863,12 +827,12 @@ export async function showPDFPopoverMenu({
     return showPopoverMenu(popover);
 }
 
-async function exportImages(pages: { page: OCRPage; document: OCRDocument }[], exportDirectory: string, toGallery = false) {
+async function exportImages(pages: { page: OCRPage; document: OCRDocument }[], exportDirectory: string, toGallery = false, skipPrompt = false) {
     const sortedPages = pages.filter((p) => p.page).sort((a, b) => a.page.createdDate - b.page.createdDate);
     const imagePaths = sortedPages.map((p) => p.page.imagePath);
 
     const imageExportSettings = getImageExportSettings();
-    const canSetName = !toGallery && imagePaths.length === 1;
+    const canSetName = !toGallery && !skipPrompt && imagePaths.length === 1;
     let outputImageNames = [];
     if (canSetName) {
         const result = await prompt({
@@ -894,7 +858,6 @@ async function exportImages(pages: { page: OCRPage; document: OCRDocument }[], e
     }
     DEV_LOG && console.log('exporting images', imageExportSettings.imageFormat, imageExportSettings.imageQuality, exportDirectory, sortedPages.length, outputImageNames);
     showLoading(lc('exporting'));
-    // const destinationPaths = [];
     let finalMessagePart;
     if (toGallery) {
         if (__ANDROID__) {
@@ -914,10 +877,7 @@ async function exportImages(pages: { page: OCRPage; document: OCRDocument }[], e
                     if (!destinationName.endsWith(imageExportSettings.imageFormat)) {
                         destinationName += '.' + imageExportSettings.imageFormat;
                     }
-                    // const imageSource = await ImageSource.fromFile(imagePath);
-                    // DEV_LOG && console.warn('exporting image', index, data.page.imagePath);
                     imageSource = await getTransformedImage({ ...data, defaultBackgroundColor: get(colors).colorPrimary });
-                    // DEV_LOG && console.info('exporting image done', index, data.page.imagePath, imageSource);
                     if (imageSource) {
                         finalMessagePart = await saveImage(imageSource, {
                             exportDirectory,
@@ -928,7 +888,6 @@ async function exportImages(pages: { page: OCRPage; document: OCRDocument }[], e
                             reportName: canSetName
                         });
                     }
-                    // DEV_LOG && console.info('exporting image saved', index, data.page.imagePath, imageSource);
                     resolve();
                 } catch (error) {
                     if (/error creating file/.test(error.toString())) {
@@ -943,9 +902,25 @@ async function exportImages(pages: { page: OCRPage; document: OCRDocument }[], e
         ApplicationSettings.getNumber(SETTINGS_TRANSFORM_BATCH_SIZE, TRANSFORM_BATCH_SIZE)
     );
     if (outputImageNames.length === 1) {
-        showSnack({ message: lc('image_saved', finalMessagePart) });
+        showSnack({ message: lc('image_saved', finalMessagePart || (toGallery ? '相簿' : getDirectoryName(exportDirectory))) });
     } else {
-        showSnack({ message: lc('images_saved', finalMessagePart) });
+        showSnack({ message: lc('images_saved', finalMessagePart || (toGallery ? '相簿' : getDirectoryName(exportDirectory))) });
+    }
+}
+
+export async function quickSaveImagesToDefault(pages: { page: OCRPage; document: OCRDocument }[]) {
+    try {
+        const customFolder = ApplicationSettings.getString('image_export_directory', '');
+        if (customFolder) {
+            if (__ANDROID__) {
+                await requestStoragePermission();
+            }
+            await exportImages(pages, customFolder, false, true);
+        } else {
+            await exportImages(pages, undefined, true, true);
+        }
+    } finally {
+        hideLoading();
     }
 }
 
@@ -955,8 +930,6 @@ export function getDirectoryName(folderPath: string) {
         const context = Utils.android.getApplicationContext();
         const outdocument = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(folderPath));
         return outdocument.getName() + '@' + folderPath.slice(ANDROID_CONTENT.length).split('/')[0];
-        // exportDirectoryName = outdocument.getName() || com.nativescript.documentpicker.FilePath.getPath(Utils.android.getApplicationContext(), outdocument.getUri()) || exportDirectoryName;
-        // exportDirectoryName = exportDirectory?.split(/(\/|%3A)/).pop() || lc('');
     }
     return exportDirectoryName
         .split(SEPARATOR)
@@ -985,17 +958,12 @@ async function exportPkPassToTemp(document: OCRDocument, page: OCRPage, targetFo
     }
 }
 
-/**
- * Determine the pass export format from a menu action id.
- * Returns null for legacy ids (e.g. 'export_pkpass') so that callers can
- * fall back to the pass's stored format.
- */
 function getTargetFormatFromActionId(id: string): PKPassType | null {
     if (CARD_APP) {
         if (id === 'export_as_espass' || id === 'share_as_espass') return PKPassType.ESpass;
         if (id === 'export_as_pkpass' || id === 'share_as_pkpass') return PKPassType.PKPass;
     }
-    return null; // legacy / native-format action
+    return null;
 }
 
 export async function showImagePopoverMenu(pages: { page: OCRPage; document: OCRDocument }[], anchor, popoverOptions?: Partial<PopoverOptions> & { action?: string }) {
@@ -1069,10 +1037,6 @@ export async function showImagePopoverMenu(pages: { page: OCRPage; document: OCR
             vertPos: VerticalPosition.BELOW,
             props: {
                 width: 250,
-                // rows: 'auto',
-                // rowHeight: null,
-                // height: null,
-                // autoSizeListItem: true,
                 onRightIconTap: (item, event) => {
                     try {
                         switch (item.id) {
@@ -1132,9 +1096,6 @@ export async function showImagePopoverMenu(pages: { page: OCRPage; document: OCR
                                         }
                                     }
                                 );
-                                // for (let index = 0; index < pages.length; index++) {
-                                //     const page = pages[index];
-                                // }
                                 await share({ images, files });
                                 didDoSomething = true;
                             } catch (error) {
@@ -1248,11 +1209,6 @@ export async function showImagePopoverMenu(pages: { page: OCRPage; document: OCR
     });
 }
 
-/**
- * The export menu (PDF, images, passes, share) of the pages shown: native menu items, opened from the export button of a bar.
- * The sections: PDF, then the passes and the images, then the settings. An item which does not apply is not there.
- * `pdf: false` is for the page edit (the menu is about the current page).
- */
 export function getExportMenu({
     document,
     documents,
@@ -1431,7 +1387,6 @@ export async function checkOrDownloadOCRLanguages({
                     : Promise.resolve(true)
         });
     } finally {
-        // also on failure or cancel: the loading dialog cannot be dismissed by the user
         if (hideLoadingDialog) {
             if (showAsSnackMessage) {
                 await hideSnackMessage();
@@ -1460,18 +1415,15 @@ export async function detectOCROnPage(document: OCRDocument, index: number) {
         throw err;
     } finally {
         hideLoading();
-        // recycleImages(ocrImage);
     }
 }
 
-// the pages of the document with text are a swipe away, `pageIndex` is the one to show first
 export async function showOCRData(document: OCRDocument, pageIndex = 0) {
     if (!document.pages.some((page) => page.imagePath && page.ocrData)) {
         showSnack({ message: lc('ocr_no_text') });
         return;
     }
     const OCRDataView = (await import('~/components/ocr/OCRDataView.svelte')).default;
-    // the native app bar of the page needs a frame in a modal
     await showModal({ page: ModalFrame, fullscreen: true, props: { page: OCRDataView, document, pageIndex } });
 }
 interface PageTransformData {
@@ -1479,11 +1431,6 @@ interface PageTransformData {
     pageIndex: number;
     document: OCRDocument;
 }
-/**
- * Deletes documents, asking the user first. When the trash is enabled the user chooses
- * between moving to the trash and deleting for good, and can remember that choice.
- * Returns true when something was actually deleted.
- */
 export async function deleteDocumentsWithConfirm(documents: OCRDocument[]) {
     if (!documents.length) {
         return false;
@@ -1539,7 +1486,6 @@ export async function deleteDocumentsWithConfirm(documents: OCRDocument[]) {
         return true;
     }
     if (result === false) {
-        // neutral button tapped: delete permanently
         const confirmed = await confirm({
             cancelButtonText: lc('cancel'),
             message: lcp('confirm_delete_permanently', documents.length),
@@ -1553,7 +1499,6 @@ export async function deleteDocumentsWithConfirm(documents: OCRDocument[]) {
     }
     return false;
 }
-/** Human readable disk usage: the processed images size (what an export weighs), then the total with the originals. */
 export function formatStorageSizes(sizes: StorageSizes) {
     const size = filesize(sizes.size, { output: 'string' });
     return sizes.sourceSize ? lc('size_with_total', size, filesize(sizes.total, { output: 'string' })) : size;
@@ -1611,14 +1556,12 @@ export async function recompressImages({ documents, pages }: { documents?: OCRDo
     const freedSizes = await doInBatch<PageTransformData, number>(
         recompressablePages,
         (pageData) => pageData.document.recompressPage(pageData.pageIndex, quality),
-        // the full resolution images are decoded: one at a time to stay within the memory
         1
     );
     const freedSize = freedSizes.reduce((acc, size) => acc + size, 0);
     showSnack({ message: freedSize ? lc('image_size_reduced', filesize(freedSize, { output: 'string' })) : lc('no_image_size_reduced') });
     return true;
 }
-/** sets the same transforms and adjustments on the pages, one batch at a time with a progress snack */
 export async function applyPagesTransforms(pages: PageTransformData[], transforms: string, otherUpdates: Partial<OCRPage>) {
     try {
         const totalPages = pages.length;
@@ -1648,7 +1591,6 @@ export async function applyPagesTransforms(pages: PageTransformData[], transform
 export async function transformPages({ documents, pages }: { documents?: OCRDocument[]; pages?: PageTransformData[] }) {
     try {
         const view = (await import('~/components/widgets/ImageProcessingSettingsBottomSheet.svelte')).default;
-        // a fixed height: its list scrolls inside, the sheet does not take the whole screen
         const sheetHeight = Math.round(screenHeightDips * 0.7);
         const updateOptions = await showBottomSheet({
             view,
@@ -1666,7 +1608,6 @@ export async function transformPages({ documents, pages }: { documents?: OCRDocu
             }
         });
         if (updateOptions) {
-            // we want to ocr the full document.
             if (!pages && documents) {
                 pages = getPagesFromDocuments(documents);
             }
@@ -1693,7 +1634,6 @@ export async function detectOCR({ documents, pages }: { documents?: OCRDocument[
                 return;
             }
 
-            // we want to ocr the full document.
             const progress = 0;
             if (!pages && documents) {
                 pages = [];
@@ -1703,7 +1643,6 @@ export async function detectOCR({ documents, pages }: { documents?: OCRDocument[
             }
             const totalPages = pages.length;
             let pagesDone = 0;
-            // the count only selects the plural form here, the printed argument is the progress
             const ocrComputingKey = pluralKey('ocr_computing_document', documents?.length ?? 1);
             showSnackMessage({
                 text: lc(ocrComputingKey, progress),
@@ -1770,7 +1709,6 @@ export async function showMatrixLevelPopover({ anchor, currentValue, item, onCha
     });
 }
 export async function goToDocumentView(doc: OCRDocument) {
-    // DEV_LOG && console.log('goToDocumentView');
     if (CARD_APP) {
         const page = (await import('~/components/view/CardView.svelte')).default;
         return navigate({
@@ -1863,12 +1801,7 @@ export async function addCurrentImageToDocument({
     } else {
         images.push({ imagePath: sourceImagePath, width: imageWidth, height: imageHeight });
     }
-    // let images = quads ? await cropDocumentFromFile(sourceImagePath, quads, strTransforms) : [sourceImagePath];
     if (images.length) {
-        // if (!document) {
-        //     document = await OCRDocument.createDocument();
-        // }
-
         for (let index = 0; index < images.length; index++) {
             const image = images[index];
             let qrcode;
@@ -1911,7 +1844,7 @@ export async function addCurrentImageToDocument({
                 sourceImageWidth: imageWidth,
                 sourceImageHeight: imageHeight,
                 sourceImageRotation: imageRotation,
-                rotation: 0, // cropped image is always rotated
+                rotation: 0,
                 ...(CARD_APP
                     ? {
                           qrcode,
@@ -1944,8 +1877,6 @@ export async function processCameraImage({
     const areaScaleMinFactor = ApplicationSettings.getNumber('areaScaleMinFactor', AREA_SCALE_MIN_FACTOR);
     const noDetectionMargin = ApplicationSettings.getNumber('documentNotDetectedMargin', DOCUMENT_NOT_DETECTED_MARGIN);
     const cropEnabled = ApplicationSettings.getBoolean(SETTINGS_CROP_ENABLED, CROP_ENABLED);
-    // const colorType = ApplicationSettings.getString('defaultColorType', 'normal');
-    // const transforms = ApplicationSettings.getString(SETTINGS_DEFAULT_TRANSFORM, DEFAULT_TRANSFORM);
 
     const alwaysPromptForCrop = ApplicationSettings.getBoolean(SETTINGS_ALWAYS_PROMPT_CROP_EDIT, ALWAYS_PROMPT_CROP_EDIT);
     let quads: Quads;
@@ -2015,7 +1946,6 @@ export async function processCameraImage({
 }
 export async function goToDocumentAfterScan(document?: OCRDocument, oldPagesNumber = 0, canGoToView = true) {
     await hideLoading();
-    // await timeout(1000);
     DEV_LOG && console.log('goToDocumentAfterScan', document.pages.length, oldPagesNumber, canGoToView);
     if (oldPagesNumber === 0 || document.pages.length - oldPagesNumber === 1) {
         const component = (await import('~/components/edit/DocumentEdit.svelte')).default;
@@ -2061,7 +1991,6 @@ export async function importImageFromCamera({
             takePictureIntent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, tempPictureUri);
             takePictureIntent.putExtra('android.intent.extras.CAMERA_FACING', 0);
             let resolved = false;
-            // if (takePictureIntent.resolveActivity(context.getPackageManager()) != null) {
             const REQUEST_IMAGE_CAPTURE = 3453;
             function onActivityResult(args) {
                 const { requestCode } = args;
@@ -2078,19 +2007,14 @@ export async function importImageFromCamera({
                             DEV_LOG && console.warn('startActivityForResult got another image!', picturePath);
                         }
                     } else if (resultCode === android.app.Activity.RESULT_CANCELED) {
-                        // User cancelled the image capture
                         reject();
                     }
                 }
             }
             Application.android.on(Application.android.activityResultEvent, onActivityResult);
-            // on android a background event will trigger while picking a file
             securityService.ignoreNextValidation();
             DEV_LOG && console.log('startActivityForResult REQUEST_IMAGE_CAPTURE');
             Application.android.startActivity.startActivityForResult(takePictureIntent, REQUEST_IMAGE_CAPTURE);
-            // } else {
-            //     reject(new Error('camera_intent_not_supported'));
-            // }
         });
         if (resultImagePath) {
             const pagesToAdd = [];
@@ -2153,7 +2077,6 @@ export async function getOCRFromCamera({ inverseUseSystemCamera = false }: { inv
             takePictureIntent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, tempPictureUri);
             takePictureIntent.putExtra('android.intent.extras.CAMERA_FACING', 0);
             let resolved = false;
-            // if (takePictureIntent.resolveActivity(context.getPackageManager()) != null) {
             const REQUEST_IMAGE_CAPTURE = 3453;
             function onActivityResult(args) {
                 const { requestCode } = args;
@@ -2170,19 +2093,14 @@ export async function getOCRFromCamera({ inverseUseSystemCamera = false }: { inv
                             DEV_LOG && console.warn('startActivityForResult got another image!', picturePath);
                         }
                     } else if (resultCode === android.app.Activity.RESULT_CANCELED) {
-                        // User cancelled the image capture
                         reject();
                     }
                 }
             }
             Application.android.on(Application.android.activityResultEvent, onActivityResult);
-            // on android a background event will trigger while picking a file
             securityService.ignoreNextValidation();
             DEV_LOG && console.log('startActivityForResult REQUEST_IMAGE_CAPTURE');
             Application.android.startActivity.startActivityForResult(takePictureIntent, REQUEST_IMAGE_CAPTURE);
-            // } else {
-            //     reject(new Error('camera_intent_not_supported'));
-            // }
         });
         if (resultImagePath) {
             result = { sourceImagePath: resultImagePath };
@@ -2263,7 +2181,6 @@ export function getNameFormatHTMLArgs() {
         `<a href="https://day.js.org/docs/en/display/format">${l('here')}</a>`
     ];
 }
-/** asks a name: the system alert with a focused text field on iOS, a Material dialog with an outlined field on Android */
 export function promptForText(options: PromptOptions & MDCAlertControlerOptions) {
     return prompt({
         okButtonText: lc('ok'),
@@ -2278,8 +2195,6 @@ export async function importPKPassFromUris({ canGoToView = true, uris }: { uris:
     if (CARD_APP) {
         try {
             await showLoading(lc('importing'));
-
-            // Import the PKPass file
             const document = await importPKPassFiles(uris, null);
 
             if (canGoToView && document) {
@@ -2312,7 +2227,7 @@ export async function requestPermission(perm: Permissions, errorMessage: string)
         const showSetting = await confirm({
             title: lc('permission_denied'),
             message: errorMessage,
-            iosForceClosePresentedViewController: true, //ensure error popup is always showing
+            iosForceClosePresentedViewController: true,
             okButtonText: l('open_settings'),
             cancelButtonText: l('cancel')
         });
