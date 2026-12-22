@@ -8,7 +8,7 @@
     import { Pager } from '@nativescript-community/ui-pager';
     import type { PersistentBottomSheet } from '@nativescript-community/ui-persistent-bottomsheet';
     import { AndroidActivityBackPressedEventData, Application, Frame, ObservableArray, Page, Utils, View } from '@nativescript/core';
-    import { debounce, throttle } from '@nativescript/core/utils';
+    import { debounce } from '@nativescript/core/utils';
     import { showError } from '@shared/utils/showError';
     import { goBack, showModal } from '@shared/utils/svelte/ui';
     import { allowSwipeBack } from '~/utils/swipeBack';
@@ -33,10 +33,9 @@
     import { hasOriginalImage } from '~/utils/originals';
     import { createPageSheetTranslation, getPageFit, setPageFit } from '~/utils/pageSheet';
     import { getIOSBottomInset, getIOSViewBottomInset, measureWidth } from '~/utils/safeArea';
-    import { applyPagesTransforms, detectOCROnPage, getExportMenu, hideLoading, onBackButton, showImagePopoverMenu, showLoading, showOCRData, showSnack } from '~/utils/ui';
+    import { applyPagesTransforms, detectOCROnPage, getExportMenu, hideLoading, onBackButton, quickSaveImagesToDefault, showLoading, showOCRData, showSnack } from '~/utils/ui';
     import { colors, isLandscape, screenHeightDips, windowInset } from '~/variables';
 
-    // technique for only specific properties to get updated on store change
     $: ({ colorOnBackground } = $colors);
 
     export let startPageIndex: number = 0;
@@ -59,22 +58,14 @@
     let updatingTransform = false;
     const FLOATING_TOOLBAR_OFFSET = 80;
     let adjusting = false;
-    // landscape: the adjustments are a panel on the side, the pages do not move for a sheet
     $: sheetOpen = adjusting && !$isLandscape;
-    // the adjust sheet is a persistent sheet of the page: a grabber, a header, the list of the adjustments, and the room of the bottom toolbar under them.
-    // The pager keeps its width: each page scales and moves with the sheet (so the neighbors stay seen), and the pages stay interactive
     const SHEET_HEADER_HEIGHT = 64;
     const ADJUST_LIST_HEIGHT = Math.round(screenHeightDips * 0.4);
     let sheet: NativeViewElementNode<PersistentBottomSheet>;
-    // the sheet goes down to the bottom of the screen, over the place of the toolbar: the list scrolls under the safe area
     const sheetHeight = SHEET_GRABBER_HEIGHT + SHEET_HEADER_HEIGHT + ADJUST_LIST_HEIGHT;
     const steps = [0, sheetHeight];
-    // iOS: the sheet stops at the safe area, and goes under it: it is taller and its list scrolls above the home indicator
     let bottomInset = getIOSBottomInset();
-    // the width of the sheet is the one of the page: a percentage in the layout of the sheet made it wider than the screen
     let sheetWidth: number;
-    // iOS: the bottom toolbar comes and goes after the layout of the sheet
-    // the toolbar is not there while the sheet is open: its room is kept
     function updateBottomInset() {
         if (!adjusting && !toolbarHidden) {
             bottomInset = getIOSViewBottomInset(sheet?.nativeView) || bottomInset;
@@ -84,7 +75,6 @@
         updateBottomInset();
         sheetWidth = measureWidth(sheet?.nativeView, sheetWidth);
     }
-    // the sizes of the views do not change with the transformations: they are measured when the sheet opens
     let pageArea: { containerHeight: number; areaHeight: number; areaWidth: number };
     function measurePageArea() {
         const container = sheet?.nativeView;
@@ -98,7 +88,6 @@
             areaWidth: Utils.layout.toDeviceIndependentPixels(area.getMeasuredWidth())
         };
     }
-    // the page is fitted in the pager: its height is the one which is scaled, and each page has its own
     function getFitFor(item: OCRPage) {
         if (!pageArea || !item) {
             return undefined;
@@ -108,7 +97,6 @@
         const { areaHeight, areaWidth, containerHeight } = pageArea;
         return getPageFit({ containerHeight, pageCenter: areaHeight / 2, pageHeight: Math.min(areaHeight, areaWidth * ratio), roomTop: 0, sheetHeight, viewCenter: areaHeight / 2 });
     }
-    // the views which hold the pages: the current one and its neighbors
     function getPageViews() {
         const result: { item: OCRPage; view: View }[] = [];
         for (let index = Math.max(0, currentIndex - 2); index <= Math.min(items.length - 1, currentIndex + 2); index++) {
@@ -124,26 +112,22 @@
             .map(({ item, view }) => ({ target: view, fit: getFitFor(item) }))
             .filter((current) => !!current.fit)
     );
-    // a page is put at its fit when it is bound, a reused one included: the sheet animates the transform itself, so an attribute would not be set again for a cell which got back its old value
     function fitPage(node: NativeViewElementNode<View>, item: OCRPage) {
         const apply = (current: OCRPage) => setPageFit(node.nativeView, sheetOpen ? getFitFor(current) : undefined);
         apply(item);
         return { update: apply };
     }
-    // the sheet follows its steps: the gesture too, so this is where it opens and closes
     function onSheetStep(event) {
         adjusting = event.value > 0;
         if (adjusting) {
             sheetShown = true;
         }
     }
-    // the closed sheet is hidden: on iOS its top (the Done button) shows under the bottom toolbar. It stays until the closing animation ends
     let sheetShown = false;
     function onSheetAnimated() {
         updateBottomInset();
         if (!adjusting) {
             sheetShown = false;
-            // the toolbar changes the layout: while the sheet closes, it would cut the animation of the pages
             toolbarHidden = false;
         }
     }
@@ -155,12 +139,10 @@
         sheet?.nativeView?.animateStepIndex(0);
     }
 
-    // the popovers still need a view to be anchored to
     function getAnchor() {
         return page?.nativeView;
     }
     async function detectOCR() {
-        // let ocrImage;
         try {
             const ocrData = await detectOCROnPage(document, currentIndex);
             if (ocrData) {
@@ -230,7 +212,6 @@
     function onSelectedIndex(event) {
         currentIndex = event.object.selectedIndex;
         updateCurrentItem(items.getItem(currentIndex));
-        // the rows of the sheet only show the new page once the props have reached it
         tick().then(() => adjustSheet?.refresh());
     }
 
@@ -392,7 +373,6 @@
             return;
         }
         toolbarHidden = true;
-        // the pager is measured once the toolbar has left, the sheet opens then
         setTimeout(() => {
             pageArea = measurePageArea();
             sheet?.nativeView?.animateStepIndex(1);
@@ -444,7 +424,6 @@
             DEV_LOG && console.log('edit onDocumentPageUpdated', index, event.imageUpdated);
             const item = items.getItem(index);
             updateCurrentItem(item);
-            // TODO: fix the pager something is wrong if we
             items.setItem(index, item);
             if (!!event.imageUpdated) {
                 await updateImageUris();
@@ -463,7 +442,6 @@
             goBack({
                 frame,
                 backStackEntry: frame.backStack[0],
-                // null is important to say no transition! (override enter transition)
                 transition: null
             });
         }
@@ -488,7 +466,6 @@
 
     let cropItem: ImportImageData = {};
     async function cropEdit() {
-        //TODO: recrop into modal window
         try {
             const item = items.getItem(currentIndex);
             if (!item) {
@@ -549,7 +526,6 @@
             { title: lc('delete_page'), icon: appIcon('delete'), destructive: true, onSelect: deleteCurrentPage }
         ];
     }
-    // the actions on the page, by group: the bottom toolbar in portrait, the app bar in landscape
     interface EditTool {
         id: string;
         text: string;
@@ -566,9 +542,7 @@
             ],
             [
                 { id: 'adjust', text: lc('adjust'), icon: appIcon('tune'), onTap: showAdjustments },
-                // the text found in the page
                 ...(hasOCRData ? [{ id: 'ocr', text: lc('ocr'), icon: appIcon('show_ocr'), onTap: showCurrentOCRData }] : []),
-                // what to look for in the page
                 ...(CARD_APP
                     ? [
                           {
@@ -588,23 +562,22 @@
     function getBottomItems(tools: EditTool[][]) {
         return [{ spacer: true }, ...tools.flatMap((group) => [...group.map(({ id, ...item }) => item), { spacer: true }])];
     }
-    // the current page only: no PDF
+
     async function quickSaveToGallery() {
-    try {
-        if (!currentItem) {
-            return;
+        try {
+            if (!currentItem) {
+                return;
+            }
+            await quickSaveImagesToDefault([{ page: currentItem, document }]);
+        } catch (error) {
+            showError(error);
         }
-        await showImagePopoverMenu([{ page: currentItem, document }], null, { action: 'save_gallery' });
-    } catch (error) {
-        showError(error);
     }
-}
+
     $: exportMenu = getExportMenu({ document, pages: [{ page: currentItem, document }], pdf: false });
     const moreMenu = getMoreMenu();
-    // the toolbar leaves its place to the sheet
     let toolbarHidden = false;
     $: editTools = getEditTools(!!currentItem?.sourceImagePath, !!currentItemOCRData);
-    // landscape: the tools are in the bar
     $: bottomItems = toolbarHidden || $isLandscape ? [] : getBottomItems(editTools);
 </script>
 
@@ -632,12 +605,10 @@
         on:animated={onSheetAnimated}
         on:layoutChanged={onSheetLayout}
         on:stepIndexChange={onSheetStep}>
-        <!-- an absolute layout measures its children by their content: the page fills it -->
         <gridlayout slot="content" android:paddingBottom={$isLandscape ? 0 : FLOATING_TOOLBAR_OFFSET + $windowInset.bottom} height="100%" rows="*,auto" width="100%">
             <pager bind:this={pager} {items} rowSpan={2} selectedIndex={currentIndex} transformers="zoomOut" on:loaded={allowSwipeBack} on:selectedIndexChange={onSelectedIndex}>
                 <Template let:item>
                     <gridlayout width="100%">
-                        <!-- the page scales and moves in this one: the pager transformer owns the scale of the page view -->
                         <gridlayout id="fit" use:fitPage={item}>
                             <RotableImageView id="imageView" {item} sharedTransitionTag={`document_${document.id}_${item.id}`} zoomable={true} on:rotated={(e) => onImageRotated(item, e)} />
                         </gridlayout>
@@ -655,7 +626,6 @@
             panel={$isLandscape}
             rows={$isLandscape ? 'auto,*' : 'auto,auto'}
             width={$isLandscape ? '100%' : sheetWidth}>
-            <!-- the quick way to close it: the sheet is not modal, the page stays in use. In landscape the button of the bar closes it -->
             <SheetHeader
                 doneText={$isLandscape ? undefined : lc('done')}
                 onDone={closeAdjustments}
